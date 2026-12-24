@@ -64,10 +64,14 @@ real rows (captured 25 Dec 2026, next deadline GW17) rather than padding to
 30 with invented data. The gameweek columns present were GW17-GW26.
 
 `FplCopilot.fetch()` reflects this: it `GET`s the public page (`self.url`),
-extracts the same embedded JSON a browser already has, reconstructs the
-identical CSV text the site's own button would produce, and hands that to
-`parse_copilot_csv` — so the parser is exercised the same way whether its
-input came from the page or from the captured fixture.
+extracts the same embedded JSON a browser already has, reconstructs CSV text
+in the same column shape the site's own button would produce, and hands that
+to `parse_copilot_csv` — so the parser is exercised the same way whether its
+input came from the page or from the captured fixture. Unlike the real
+button, the reconstructed CSV keeps minutes/points at full float precision
+(no `Math.round`-style display rounding) so the `Prediction`s `fetch()`
+returns match the page's underlying JSON values exactly, rather than a
+rounded approximation of them.
 """
 
 from __future__ import annotations
@@ -181,35 +185,57 @@ def _json_container_end(text: str, start: int) -> int:
     raise ValueError("unterminated JSON container in flight payload")
 
 
+def _looks_like_seed_players(candidate: object) -> bool:
+    """A real `seed.players` array is non-empty and every element is a dict
+    with at least `name`, `team` and a `gameweeks` list — enough to rule out
+    unrelated same-named `"players":[...]` arrays elsewhere in the page's
+    flight payload (e.g. a nav/filter list) without over-fitting to every
+    field we happen to use."""
+    if not isinstance(candidate, list) or not candidate:
+        return False
+    return all(
+        isinstance(p, dict) and "name" in p and "team" in p and isinstance(p.get("gameweeks"), list)
+        for p in candidate
+    )
+
+
 def _extract_seed_players(html: str) -> list[dict]:
     """Pull the `seed.players` array out of the page's Next.js RSC flight
     payload (`self.__next_f.push([1, "..."])`). This is the same data the
     page's table (and its "Download CSV" button) renders from — it ships in
-    the plain HTML response, no `/api/` call needed."""
+    the plain HTML response, no `/api/` call needed.
+
+    A flight payload can contain more than one `"players":[...]` substring
+    (e.g. a decoy list for some other widget), so every occurrence in every
+    chunk is checked — not just the first one found — and only a candidate
+    that actually looks like player projection data is accepted."""
     for match in _FLIGHT_PUSH_RE.finditer(html):
         try:
             decoded = json.loads('"' + match.group(1) + '"')
         except json.JSONDecodeError:
             continue
 
-        idx = decoded.find(_PLAYERS_MARKER)
-        if idx == -1:
-            continue
+        search_from = 0
+        while True:
+            idx = decoded.find(_PLAYERS_MARKER, search_from)
+            if idx == -1:
+                break
+            search_from = idx + len(_PLAYERS_MARKER)
 
-        array_start = idx + len(_PLAYERS_MARKER)
-        while array_start < len(decoded) and decoded[array_start] in " \t\n":
-            array_start += 1
-        if array_start >= len(decoded) or decoded[array_start] != "[":
-            continue
+            array_start = search_from
+            while array_start < len(decoded) and decoded[array_start] in " \t\n":
+                array_start += 1
+            if array_start >= len(decoded) or decoded[array_start] != "[":
+                continue
 
-        try:
-            array_end = _json_container_end(decoded, array_start)
-            players = json.loads(decoded[array_start:array_end])
-        except (ValueError, json.JSONDecodeError):
-            continue
+            try:
+                array_end = _json_container_end(decoded, array_start)
+                candidate = json.loads(decoded[array_start:array_end])
+            except (ValueError, json.JSONDecodeError):
+                continue
 
-        if isinstance(players, list):
-            return players
+            if _looks_like_seed_players(candidate):
+                return candidate
 
     return []
 
@@ -245,7 +271,10 @@ def _csv_text_from_players(players: list[dict]) -> str:
             if data is None:
                 row += ["", ""]
             else:
-                row += [str(round(data["minutes"], 1)), str(round(data["points"], 2))]
+                # No rounding here: write the raw floats so the Predictions
+                # fetch() returns equal the page's JSON values exactly, not
+                # a display-rounded approximation of them.
+                row += [str(data["minutes"]), str(data["points"])]
         lines.append(",".join(row))
 
     return "\n".join(lines) + "\n"

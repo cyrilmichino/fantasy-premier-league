@@ -193,3 +193,65 @@ def test_fetch_raises_source_error_when_no_players_found():
 
     with pytest.raises(SourceError):
         source.fetch(range(17, 20))
+
+
+def _flight_html_raw(payload: dict) -> str:
+    """Like `_flight_html`, but takes the whole decoded payload verbatim
+    (not wrapped in {"seed": {...}}), so a test can place a decoy
+    `"players":[...]` array wherever it likes relative to the real one."""
+    text = json.dumps(payload)
+    escaped = json.dumps(text)[1:-1]
+    return f'<html><body><script>self.__next_f.push([1,"{escaped}"])</script></body></html>'
+
+
+def test_fetch_skips_decoy_players_array_and_uses_real_seed():
+    decoy = [{"id": 1, "label": "x"}]
+    real = [_seed_player(1, "Haaland", "MCI", "FWD", [(17, 81.0, 6.16)])]
+    html = _flight_html_raw({"noise": {"players": decoy}, "seed": {"players": real, "meta": {}}})
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=html))
+    http = httpx.Client(transport=transport)
+    players = {
+        1: make_player(
+            1, "FWD", team_id=1, web_name="Haaland", full_name="Haaland", team_short="MCI"
+        )
+    }
+    aliases = team_aliases(_bootstrap_for(["MCI"]))
+
+    source = FplCopilot(http, players, aliases)
+    predictions = source.fetch(range(17, 18))
+
+    assert len(predictions) == 1
+    assert predictions[0].player_id == 1
+
+
+def test_fetch_raises_when_only_decoy_players_array_present():
+    decoy = [{"id": 1, "label": "x"}]
+    html = _flight_html_raw({"noise": {"players": decoy}})
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=html))
+    http = httpx.Client(transport=transport)
+
+    source = FplCopilot(http, {}, {})
+
+    with pytest.raises(SourceError):
+        source.fetch(range(17, 20))
+
+
+def test_fetch_preserves_full_float_precision():
+    seed_players = [_seed_player(1, "Haaland", "MCI", "FWD", [(17, 81.0, 6.165)])]
+    html = _flight_html(seed_players)
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=html))
+    http = httpx.Client(transport=transport)
+
+    players = {
+        1: make_player(
+            1, "FWD", team_id=1, web_name="Haaland", full_name="Haaland", team_short="MCI"
+        )
+    }
+    aliases = team_aliases(_bootstrap_for(["MCI"]))
+
+    source = FplCopilot(http, players, aliases)
+    predictions = source.fetch(range(17, 18))
+
+    assert predictions[0].xp == 6.165
