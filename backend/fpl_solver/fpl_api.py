@@ -21,7 +21,7 @@ BASE_URL = "https://fantasy.premierleague.com/api/"
 _TIMEOUT_SECONDS = 10.0
 _USER_AGENT = "fpl-solver/0.1"
 
-_POSITION_NAMES: dict[int, str] = {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}
+POSITION_NAMES: dict[int, str] = {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}
 
 
 class TeamNotFound(Exception):
@@ -97,7 +97,7 @@ def parse_players(bootstrap: dict) -> dict[int, Player]:
 
     players: dict[int, Player] = {}
     for element in bootstrap["elements"]:
-        position = _POSITION_NAMES.get(element["element_type"])
+        position = POSITION_NAMES.get(element["element_type"])
         if position is None:
             continue
 
