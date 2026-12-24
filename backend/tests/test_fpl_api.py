@@ -133,6 +133,24 @@ def test_transport_error_raises_unavailable():
         client.bootstrap()
 
 
+def test_rate_limit_raises_unavailable():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429)
+
+    client = _client(handler)
+    with pytest.raises(FplUnavailable):
+        client.bootstrap()
+
+
+def test_other_4xx_propagates_as_http_status_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403)
+
+    client = _client(handler)
+    with pytest.raises(httpx.HTTPStatusError):
+        client.element_summary(456)
+
+
 # --- FplClient paths and caching ------------------------------------------
 
 
@@ -178,3 +196,20 @@ def test_default_client_sets_timeout_and_user_agent():
     client = FplClient()
     assert client._http.timeout == httpx.Timeout(10.0)
     assert client._http.headers["user-agent"] == "fpl-solver/0.1"
+
+
+# --- FplClient close / context manager ------------------------------------
+
+
+def test_context_manager_closes_default_client():
+    client = FplClient()
+    with client:
+        pass
+    assert client._http.is_closed
+
+
+def test_context_manager_leaves_injected_client_open():
+    injected = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    with FplClient(http=injected) as client:
+        assert client is not None
+    assert not injected.is_closed

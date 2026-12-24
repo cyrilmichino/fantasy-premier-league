@@ -10,6 +10,7 @@ rarely. The parsers below turn the raw bootstrap JSON into `Player` /
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Self
 
 import httpx
 
@@ -33,11 +34,24 @@ class FplUnavailable(Exception):
 
 class FplClient:
     def __init__(self, http: httpx.Client | None = None, base_url: str = BASE_URL) -> None:
+        self._owns_http = http is None
         self._http = http or httpx.Client(
             timeout=_TIMEOUT_SECONDS, headers={"User-Agent": _USER_AGENT}
         )
         self._base_url = base_url
         self._bootstrap: dict | None = None
+
+    def close(self) -> None:
+        """Closes the underlying `httpx.Client`, but only one this client
+        created itself; a client passed in by the caller is theirs to close."""
+        if self._owns_http:
+            self._http.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
 
     def _get(self, path: str) -> dict | list:
         url = f"{self._base_url}{path}"
@@ -50,6 +64,8 @@ class FplClient:
 
         if response.status_code == 404 and path.startswith("entry/"):
             raise TeamNotFound(path)
+        if response.status_code == 429:
+            raise FplUnavailable(f"rate limited fetching {path}")
         if response.status_code >= 500:
             raise FplUnavailable(f"{response.status_code} fetching {path}")
         response.raise_for_status()

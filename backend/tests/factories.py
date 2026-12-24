@@ -151,6 +151,7 @@ def make_entry_responses(
     transfers: list[dict] | None = None,
     chips: list[dict] | None = None,
     element_summaries: dict[int, list[dict]] | None = None,
+    element_summary_errors: dict[int, int] | None = None,
 ):
     """Build a `httpx.MockTransport` handler serving one manager's entry/,
     history/, transfers/, picks/ and element-summary/ JSON.
@@ -158,11 +159,14 @@ def make_entry_responses(
     `picks` and `bank` are keyed by gameweek (only the gameweeks a test
     actually expects to be queried need an entry). `element_summaries` is
     keyed by player id; a player with no entry 404s, same as the real API
-    for an unknown id.
+    for an unknown id. `element_summary_errors` maps a player id to an HTTP
+    status code to return instead (e.g. 429, 403), for testing error
+    handling other than the plain "no history" 404 case.
     """
     transfers = transfers if transfers is not None else []
     chips = chips if chips is not None else []
     element_summaries = element_summaries if element_summaries is not None else {}
+    element_summary_errors = element_summary_errors if element_summary_errors is not None else {}
 
     picks_re = re.compile(rf"/api/entry/{team_id}/event/(\d+)/picks/")
     summary_re = re.compile(r"/api/element-summary/(\d+)/")
@@ -179,6 +183,8 @@ def make_entry_responses(
 
         if match := summary_re.fullmatch(path):
             pid = int(match.group(1))
+            if pid in element_summary_errors:
+                return httpx.Response(element_summary_errors[pid])
             if pid not in element_summaries:
                 return httpx.Response(404)
             return httpx.Response(200, json={"history": element_summaries[pid]})

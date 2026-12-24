@@ -37,31 +37,37 @@ def chips_available(chips_used: list[dict], gw: int) -> frozenset[str]:
     Each chip can be used once per half-season (GW1-19, GW20-38).
     Returns CHIPS minus the chips used in the same half as gw.
     """
-    # Determine which half the current gameweek is in
     gw_in_first_half = gw < rules.SECOND_HALF_START
-
-    # Find chips used in the same half
-    chips_used_in_half = set()
-    for chip in chips_used:
-        chip_event = chip["event"]
-        chip_in_first_half = chip_event < rules.SECOND_HALF_START
-        if chip_in_first_half == gw_in_first_half:
-            chips_used_in_half.add(chip["name"])
-
-    # Return all chips except those used in the same half
+    chips_used_in_half = {
+        chip["name"]
+        for chip in chips_used
+        if (chip["event"] < rules.SECOND_HALF_START) == gw_in_first_half
+    }
     return rules.CHIPS - chips_used_in_half
+
+
+def _transfer_order_key(transfer: dict) -> tuple[int, str]:
+    return (transfer["event"], transfer.get("time", ""))
+
+
+def _latest(transfers: list[dict]) -> dict:
+    """The most recent of a list of transfers, ordered by (event, time)."""
+    return max(transfers, key=_transfer_order_key)
 
 
 def _price_from_history(client: FplClient, pid: int, started_event: int) -> int | None:
     try:
         history = client.element_summary(pid)["history"]
-    except httpx.HTTPStatusError:
-        return None
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return None
+        raise
     if not history:
         return None
-    for row in history:
-        if row["round"] == started_event:
-            return row["value"]
+    at_or_before = [row for row in history if row["round"] <= started_event]
+    if at_or_before:
+        latest = max(at_or_before, key=lambda row: row["round"])
+        return latest["value"]
     earliest = min(history, key=lambda row: row["round"])
     return earliest["value"]
 
@@ -74,7 +80,7 @@ def _last_known_price(transfers: list[dict], pid: int) -> int | None:
     relevant = [t for t in transfers if t["element_in"] == pid or t["element_out"] == pid]
     if not relevant:
         return None
-    latest = max(relevant, key=lambda t: (t["event"], t.get("time", "")))
+    latest = _latest(relevant)
     if latest["element_in"] == pid:
         return latest["element_in_cost"]
     return latest["element_out_cost"]
@@ -95,7 +101,7 @@ def _purchase_price(
         if t["element_in"] == pid and t["event"] <= next_gw and t["event"] not in freehit_events
     ]
     if candidates:
-        latest = max(candidates, key=lambda t: (t["event"], t.get("time", "")))
+        latest = _latest(candidates)
         return latest["element_in_cost"]
 
     from_history = _price_from_history(client, pid, started_event)
@@ -118,6 +124,13 @@ def load_squad(
     free_transfers: int,
 ) -> SquadState:
     entry = client.entry(team_id)
+    started_event = entry["started_event"]
+    if started_event >= next_gw:
+        raise ValueError(
+            f"Team {team_id} has no completed gameweek yet; import is available "
+            f"after the GW{next_gw} deadline"
+        )
+
     history = client.entry_history(team_id)
     transfers = client.entry_transfers(team_id)
 
@@ -125,12 +138,15 @@ def load_squad(
     freehit_events = frozenset(
         chip["event"] for chip in history.get("chips", []) if chip["name"] == "freehit"
     )
-    source_gw = latest - 1 if latest in freehit_events else latest
+    source_gw = latest
+    while source_gw in freehit_events:
+        source_gw -= 1
 
     pids = [pick["element"] for pick in client.entry_picks(team_id, source_gw)["picks"]]
-    bank = next(row["bank"] for row in history["current"] if row["event"] == source_gw)
-
-    started_event = entry["started_event"]
+    try:
+        bank = next(row["bank"] for row in history["current"] if row["event"] == source_gw)
+    except StopIteration:
+        raise ValueError(f"Team {team_id} has no bank data for GW{source_gw}") from None
 
     owned: dict[int, OwnedPlayer] = {}
     for pid in pids:
@@ -142,13 +158,16 @@ def load_squad(
             player_id=pid, purchase_price=purchase, selling_price=selling_price(purchase, now)
         )
 
-    for t in transfers:
-        if t["event"] != next_gw:
-            continue
+    pending = sorted(
+        (t for t in transfers if t["event"] == next_gw),
+        key=_transfer_order_key,
+    )
+    for t in pending:
         out_pid, in_pid = t["element_out"], t["element_in"]
-        out_owned = owned.pop(out_pid, None)
-        out_sell = out_owned.selling_price if out_owned is not None else t["element_out_cost"]
-        bank += out_sell - t["element_in_cost"]
+        owned.pop(out_pid, None)
+        # The transfer record carries the exact amount FPL charged/credited;
+        # our own selling-price estimate may differ and is not what happened.
+        bank += t["element_out_cost"] - t["element_in_cost"]
         owned[in_pid] = OwnedPlayer(
             player_id=in_pid,
             purchase_price=t["element_in_cost"],
