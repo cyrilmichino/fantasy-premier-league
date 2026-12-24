@@ -161,3 +161,9 @@ cython_debug/
 
 # Local knowledge graph (rebuild with `graphify update .`)
 graphify-out/
+
+# Backend virtualenv
+backend/.venv/
+
+# Local scratch (never commit)
+.superpowers/

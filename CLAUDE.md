@@ -4,52 +4,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Fantasy Premier League (FPL) engine, in progress: pick the highest-scoring squad under FPL rules from predicted points. Points currently come from an external source (FPL Form exports); a home-grown ML prediction model is planned but not built. The README's progress tracker is the roadmap.
+An FPL (Fantasy Premier League) transfer-planning tool: given a manager's team ID, it imports their squad, loads predicted points, and recommends this gameweek's transfers (or "roll"). Spec: [`docs/prd.md`](docs/prd.md); deferred ideas: [`docs/later.md`](docs/later.md). The old notebooks/scripts prototype lives on the `legacy-2024-25` tag, not on `main`.
 
-## Running
-
-There is no build, test suite, or linter. Work happens in the Jupyter notebooks; run them from `notebooks/` because they load data via `../data/predictedpoints.csv`.
+## Backend (`backend/`)
 
 ```
-pip install -r requirements.txt seaborn jupyter   # notebooks also import seaborn, which requirements.txt omits
-jupyter notebook notebooks/
+cd backend
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest                                    # full suite
+.venv/bin/pytest tests/test_x.py::test_y -v         # single test
+.venv/bin/ruff check .
 ```
 
-## Where the working code lives
+## Package layout (`backend/fpl_solver/`)
 
-The **notebooks are the source of truth**; `scripts/` is an unfinished extraction of them into modules and does not run yet:
+- `rules.py` — FPL rule constants (squad quota, XI bounds, club limit, transfers, chips).
+- `domain.py` — `Player`, `Gameweek`, `OwnedPlayer`, `SquadState`, `Prediction`.
+- `fpl_api.py` / `squad.py` — FPL API client and squad/chip/selling-price derivation.
+- `sources/` — one module per prediction source; each normalises to a `Prediction` record.
+- `optimiser/model.py` — `solve()`, the single PuLP ILP solve.
+- `optimiser/plans.py` — `plan_options()`, builds the roll baseline + top-N plans from `solve()`.
 
-- `knapsack.py` fails to import (`transferknapsack` has no body), and its `__main__` guard is misspelled `"___main__"` and calls `finalknapsack`, the notebook's name for `teamknapsack`.
-- `budget.py` has a syntax error on the `read_csv` line and defaults `start_gw = 17`, a gameweek absent from the current CSV.
-- `players.py` imports a nonexistent `positionknapsack` module and relies on the notebook's globals (`generatebudget`, `np`, `predictions`).
-- `team.py` (FPL API entry fetch) uses `'entry/{team_id}/'` without an f-string; `scraper.py` scrapes a points table from fantasyfootballpundit.com as an alternative prediction source.
+## Conventions
 
-When porting notebook logic into `scripts/`, copy the notebook version of each function: the notebook signatures differ (e.g. `chooseplayers` takes `min_, max_, target` explicitly).
-
-## Prediction data (`data/predictedpoints.csv`)
-
-Columns: `ID, Name, Team, Pos, Price`, then three per gameweek: `{gw}_pts_no_prob` (points if the player plays), `{gw}_prob` (probability of playing), `{gw}_with_prob` (the product). `Pos` is one of `GK, DEF, MID, FWD`. The file is overwritten wholesale each gameweek ("Capture predictions data" commits), so the gameweek range shifts: notebook cells hardcoding `start_gw` or `'17_pts_no_prob'`-style column names must be updated to gameweeks the current file contains.
-
-## Team selection algorithm (`notebooks/fplteamchoice.ipynb`)
-
-A two-level 0-1 knapsack, with prices in £0.1m steps:
-
-1. **Positional knapsack** (`knapsack` / `positionalknapsack`): for one position, best `choices` players within a budget. Memoised in a module-level `cache` dict keyed on `(budget, tuple(ids), choices)`.
-2. **Budget sweep** (`chooseplayers`, using `generatebudget` for the min/max range): run step 1 for every budget in that range, then collapse each position to a table of (lowest price, points, players), dropping `-inf` (infeasible) rows.
-3. **Team knapsack** (`finalknapsack` / `teamknapsack`): pick one row per position to maximise total points within the overall budget.
-
-The notebook optimises only the **starting XI as a fixed 3-4-3** (1 GK, 3 DEF, 4 MID, 3 FWD) and reserves the bench by subtracting the cheapest four bench prices from the £100m budget (`100 - (4.4 + 4.3 + 4.5 + 4.5)`); update those prices when the player pool changes. The max-3-players-per-club rule from the notebook's intro is not yet enforced.
-
-Gotchas in the knapsack code:
-- `cache` and `memo` are globals that are never cleared; re-run their defining cell (or reset them) before solving with new data, or stale results are returned.
-- `teamknapsack`'s memo key is `(budget, len(grid), len(grid[0]))`, which ignores grid contents, and the function mutates the input grids in place (`grid[0] = grid[0][1:]`); pass fresh copies per call.
-- Float budgets (`round(budget, 1)`) are part of the cache key; keep rounding consistent.
-
-`transferknapsack` (best transfers from an existing squad) is a stub with only design notes.
-
-## FPL Challenge (`notebooks/fplchallengechoice.ipynb`)
-
-One section per weekly Challenge, each with its own rules (e.g. GW17 doubles points for home teams). Budget is unlimited, so it filters by play probability, sorts by points, and brute-forces the best of the allowed formations for 9 players. Add new Challenge weeks as new sections at the top.
+Prices and bank are `int` tenths of £1m everywhere (FPL's `now_cost`); only format as £m at the CLI edge.
 
 ## How we build
 
