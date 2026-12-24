@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from fpl_solver.fpl_api import FplClient
-from fpl_solver.squad import load_squad, selling_price
+from fpl_solver.squad import chips_available, load_squad, selling_price
 from tests.factories import make_entry_responses, make_player, make_pool
 
 BASE_URL = "https://example.com/api/"
@@ -204,3 +204,23 @@ def test_unknown_player_with_no_price_anywhere_raises():
 
     with pytest.raises(ValueError, match=str(pid)):
         load_squad(client, team_id=1, players={}, next_gw=10, free_transfers=1)
+
+
+# --- chips_available -------------------------------------------------------
+
+
+def test_used_chip_unavailable_in_same_half():
+    used = [{"name": "wildcard", "event": 5}]
+    assert "wildcard" not in chips_available(used, gw=12)
+    assert "freehit" in chips_available(used, gw=12)
+
+
+def test_chips_reset_in_second_half():
+    used = [{"name": "wildcard", "event": 5}]
+    assert "wildcard" in chips_available(used, gw=21)
+
+
+def test_gw19_is_first_half_gw20_is_second():
+    used = [{"name": "wildcard", "event": 19}]
+    assert "wildcard" not in chips_available(used, gw=19)
+    assert "wildcard" in chips_available(used, gw=20)

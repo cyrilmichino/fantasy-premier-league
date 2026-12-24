@@ -32,8 +32,24 @@ def selling_price(purchase: int, now: int) -> int:
 
 
 def chips_available(chips_used: list[dict], gw: int) -> frozenset[str]:
-    """Stub: Task 5 replaces this with real half-season chip availability."""
-    return rules.CHIPS
+    """Returns available chips for the given gameweek.
+
+    Each chip can be used once per half-season (GW1-19, GW20-38).
+    Returns CHIPS minus the chips used in the same half as gw.
+    """
+    # Determine which half the current gameweek is in
+    gw_in_first_half = gw < rules.SECOND_HALF_START
+
+    # Find chips used in the same half
+    chips_used_in_half = set()
+    for chip in chips_used:
+        chip_event = chip["event"]
+        chip_in_first_half = chip_event < rules.SECOND_HALF_START
+        if chip_in_first_half == gw_in_first_half:
+            chips_used_in_half.add(chip["name"])
+
+    # Return all chips except those used in the same half
+    return rules.CHIPS - chips_used_in_half
 
 
 def _price_from_history(client: FplClient, pid: int, started_event: int) -> int | None:
