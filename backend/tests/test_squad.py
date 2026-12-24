@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 from fpl_solver.fpl_api import FplClient
 from fpl_solver.squad import load_squad, selling_price
@@ -112,3 +113,94 @@ def test_pending_transfers_applied():
     assert squad.ids == frozenset({in_pid})
     assert squad.bank == 5
     assert squad.free_transfers == 2
+
+
+# --- element_summary fallback chain ---------------------------------------
+
+
+def test_purchase_price_from_element_summary_at_started_event():
+    pid = 401
+    players = {pid: make_player(pid, "MID", team_id=1, price=70)}
+    handler = make_entry_responses(
+        1,
+        started_event=3,
+        picks={9: [pid]},
+        bank={9: 0},
+        element_summaries={
+            pid: [
+                {"round": 1, "value": 50},
+                {"round": 2, "value": 55},
+                {"round": 3, "value": 58},
+                {"round": 4, "value": 62},
+            ]
+        },
+    )
+    client = _client(handler)
+
+    squad = load_squad(client, team_id=1, players=players, next_gw=10, free_transfers=1)
+
+    owned = next(p for p in squad.players if p.player_id == pid)
+    assert owned.purchase_price == 58
+    assert owned.selling_price == selling_price(58, 70)
+
+
+def test_purchase_price_from_element_summary_earliest_row_fallback():
+    pid = 402
+    players = {pid: make_player(pid, "MID", team_id=1, price=70)}
+    handler = make_entry_responses(
+        1,
+        started_event=1,  # no row for round 1 below: must fall back to the earliest round present
+        picks={9: [pid]},
+        bank={9: 0},
+        element_summaries={
+            pid: [
+                {"round": 5, "value": 60},
+                {"round": 3, "value": 55},  # out of order, to prove it's picked by round, not position
+            ]
+        },
+    )
+    client = _client(handler)
+
+    squad = load_squad(client, team_id=1, players=players, next_gw=10, free_transfers=1)
+
+    owned = next(p for p in squad.players if p.player_id == pid)
+    assert owned.purchase_price == 55
+    assert owned.selling_price == selling_price(55, 70)
+
+
+# --- unknown players (left the league) ------------------------------------
+
+
+def test_unknown_player_uses_last_known_transfer_price():
+    pid = 201
+    handler = make_entry_responses(
+        1,
+        picks={9: [pid]},
+        bank={9: 0},
+        transfers=[
+            {
+                "element_in": 999,
+                "element_in_cost": 999,
+                "element_out": pid,
+                "element_out_cost": 48,
+                "event": 5,
+                "time": "2024-09-01T18:30:00Z",
+            }
+        ],
+    )
+    client = _client(handler)
+
+    squad = load_squad(client, team_id=1, players={}, next_gw=10, free_transfers=1)
+
+    owned = next(p for p in squad.players if p.player_id == pid)
+    assert owned.purchase_price == 48
+    assert owned.selling_price == 48
+
+
+def test_unknown_player_with_no_price_anywhere_raises():
+    pid = 301
+    handler = make_entry_responses(1, picks={9: [pid]}, bank={9: 0})
+    client = _client(handler)
+
+    with pytest.raises(ValueError, match=str(pid)):
+        load_squad(client, team_id=1, players={}, next_gw=10, free_transfers=1)

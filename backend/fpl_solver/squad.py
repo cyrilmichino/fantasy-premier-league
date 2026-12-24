@@ -50,6 +50,20 @@ def _price_from_history(client: FplClient, pid: int, started_event: int) -> int 
     return earliest["value"]
 
 
+def _last_known_price(transfers: list[dict], pid: int) -> int | None:
+    """The cost FPL last charged/credited for `pid` in any of the manager's own
+    transfers, regardless of event or Free Hit — a last-resort price for a
+    player who has left the league and has no bootstrap entry or summary
+    history, so there's nothing better to go on."""
+    relevant = [t for t in transfers if t["element_in"] == pid or t["element_out"] == pid]
+    if not relevant:
+        return None
+    latest = max(relevant, key=lambda t: (t["event"], t.get("time", "")))
+    if latest["element_in"] == pid:
+        return latest["element_in_cost"]
+    return latest["element_out_cost"]
+
+
 def _purchase_price(
     client: FplClient,
     pid: int,
@@ -73,7 +87,11 @@ def _purchase_price(
         return from_history
     if pid in players:
         return players[pid].price
-    return 0  # left the league entirely, no price history at all: nothing better to use
+
+    last_known = _last_known_price(transfers, pid)
+    if last_known is not None:
+        return last_known
+    raise ValueError(f"No price known for player {pid}")
 
 
 def load_squad(
