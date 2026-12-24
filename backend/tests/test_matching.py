@@ -127,6 +127,46 @@ def test_containment_tier_matches_unique_substring_candidate():
     assert unmatched == []
 
 
+def test_containment_tier_does_not_match_raw_substring():
+    players = {
+        1: make_player(
+            1,
+            "DEF",
+            team_id=1,
+            web_name="Maehle",
+            full_name="Joakim Maehle",
+            team_short="ARS",
+        ),
+    }
+    aliases = team_aliases(make_bootstrap(players))
+    rows = [ExternalRow(name="Kim", team="ARS", position="DEF")]
+
+    matches, unmatched = match_players(rows, players, aliases)
+
+    assert matches == {}
+    assert unmatched == rows
+
+
+def test_containment_tier_still_matches_whole_word_subset():
+    players = {
+        1: make_player(
+            1,
+            "DEF",
+            team_id=1,
+            web_name="Gabriel",
+            full_name="Gabriel dos Santos Magalhaes",
+            team_short="ARS",
+        ),
+    }
+    aliases = team_aliases(make_bootstrap(players))
+    rows = [ExternalRow(name="Gabriel", team="ARS", position="DEF")]
+
+    matches, unmatched = match_players(rows, players, aliases)
+
+    assert matches == {0: 1}
+    assert unmatched == []
+
+
 def test_blank_name_unmatched():
     players = {
         1: make_player(

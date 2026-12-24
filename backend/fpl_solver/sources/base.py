@@ -8,6 +8,8 @@ Sources are kept interchangeable so the engine can combine them (see
 
 from typing import Protocol
 
+import httpx
+
 from fpl_solver.domain import Prediction
 
 
@@ -25,3 +27,23 @@ class SourceError(Exception):
 
 def coverage(preds: list[Prediction]) -> set[int]:
     return {p.gameweek for p in preds}
+
+
+def fetch_text(http: httpx.Client, url: str) -> str:
+    """GET `url` and return its body text, mapping every way a scraped
+    third-party source's request can fail onto `SourceError`.
+
+    `httpx.RequestError` covers timeouts, connection failures, decoding
+    errors and too-many-redirects alike - anything short of getting a
+    response back at all. A non-2xx response (including a 3xx a scraper
+    shouldn't be following) is treated the same way, since there's no
+    recovering a page to parse from it either."""
+    try:
+        response = http.get(url)
+    except httpx.RequestError as exc:
+        raise SourceError(f"request failed fetching {url}") from exc
+
+    if not (200 <= response.status_code < 300):
+        raise SourceError(f"{response.status_code} fetching {url}")
+
+    return response.text

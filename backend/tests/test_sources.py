@@ -1,8 +1,35 @@
+import httpx
+import pytest
+
 from fpl_solver.domain import Prediction
-from fpl_solver.sources.base import coverage
+from fpl_solver.sources.base import SourceError, coverage, fetch_text
 from fpl_solver.sources.consensus import consensus
 from fpl_solver.sources.fpl_official import FplOfficial
 from tests.factories import make_bootstrap, make_pool
+
+# --- fetch_text (finding 9: shared HTTP error mapping) --------------------
+
+
+def test_fetch_text_returns_body_on_2xx():
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text="hello"))
+    http = httpx.Client(transport=transport)
+    assert fetch_text(http, "https://example.com") == "hello"
+
+
+def test_fetch_text_raises_source_error_on_non_2xx():
+    transport = httpx.MockTransport(lambda r: httpx.Response(404))
+    http = httpx.Client(transport=transport)
+    with pytest.raises(SourceError):
+        fetch_text(http, "https://example.com")
+
+
+def test_fetch_text_raises_source_error_on_request_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(SourceError):
+        fetch_text(http, "https://example.com")
 
 
 def test_official_only_covers_next_gw():
@@ -20,13 +47,13 @@ def test_official_play_prob_is_none():
     assert all(p.play_prob is None for p in preds)
 
 
-def test_official_treats_null_ep_next_as_zero():
+def test_official_skips_null_ep_next():
     pool = make_pool()
     bootstrap = make_bootstrap(pool)
     bootstrap["elements"][0]["ep_next"] = None
     preds = FplOfficial(bootstrap, next_gw=10).fetch(range(10, 11))
-    by_id = {p.player_id: p for p in preds}
-    assert by_id[1].xp == 0.0
+    assert all(p.player_id != 1 for p in preds)
+    assert len(preds) == len(pool) - 1
 
 
 def test_official_attributes():

@@ -124,10 +124,17 @@ def _unique_exact_match(candidates: list[Player], name: str) -> Player | None:
 
 
 def _unique_containment_match(candidates: list[Player], name: str) -> Player | None:
+    """Containment on whole words: the row's tokens are a subset of the
+    candidate's full-name tokens, or vice versa. Plain substring containment
+    would let a short name like "Kim" match inside an unrelated "Joakim"."""
+    name_tokens = set(name.split())
+    if not name_tokens:
+        return None
+
     hits = []
     for player in candidates:
-        full_name = normalise(player.full_name)
-        if name in full_name or full_name in name:
+        full_tokens = set(normalise(player.full_name).split())
+        if full_tokens and (name_tokens <= full_tokens or full_tokens <= name_tokens):
             hits.append(player)
     return hits[0] if len(hits) == 1 else None
 

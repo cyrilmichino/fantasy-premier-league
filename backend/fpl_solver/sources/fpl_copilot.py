@@ -63,15 +63,18 @@ at this access level, so `tests/fixtures/fpl_copilot_sample.csv` holds all 25
 real rows (captured 25 Dec 2026, next deadline GW17) rather than padding to
 30 with invented data. The gameweek columns present were GW17-GW26.
 
-`FplCopilot.fetch()` reflects this: it `GET`s the public page (`self.url`),
-extracts the same embedded JSON a browser already has, reconstructs CSV text
-in the same column shape the site's own button would produce, and hands that
-to `parse_copilot_csv` — so the parser is exercised the same way whether its
-input came from the page or from the captured fixture. Unlike the real
-button, the reconstructed CSV keeps minutes/points at full float precision
-(no `Math.round`-style display rounding) so the `Prediction`s `fetch()`
-returns match the page's underlying JSON values exactly, rather than a
-rounded approximation of them.
+`FplCopilot.fetch()` reflects this: it `GET`s the public page (`self.url`)
+and extracts the same embedded JSON a browser already has. From there, both
+`fetch()` (reading the page's JSON) and `parse_copilot_csv` (reading the
+fixture's CSV text) convert their respective input into the same list of
+plain record dicts - `{"name", "team", "position", "gameweeks": [{"gw",
+"minutes", "points"}, ...]}` - and hand it to `_predictions_from_records`,
+so matching and `Prediction` building happen exactly once, the same way
+regardless of where the data came from. Unlike the real "Download CSV"
+button, this keeps minutes/points at full float precision (no
+`Math.round`-style display rounding) so the `Prediction`s `fetch()` returns
+match the page's underlying JSON values exactly, rather than a rounded
+approximation of them.
 """
 
 from __future__ import annotations
@@ -84,7 +87,7 @@ import re
 import httpx
 
 from fpl_solver.domain import Player, Prediction
-from fpl_solver.sources.base import SourceError
+from fpl_solver.sources.base import SourceError, fetch_text
 from fpl_solver.sources.matching import ExternalRow, match_players
 
 _GW_XPTS_RE = re.compile(r"^gw(\d+)_xpts$")
@@ -106,6 +109,87 @@ def _map_position(raw: str | None) -> str | None:
     return candidate if candidate in _VALID_POSITIONS else None
 
 
+def _records_from_csv(text: str) -> list[dict]:
+    """Turn CSV text in the `fpl_id,name,team,position,price,gw{N}_xmins,
+    gw{N}_xpts,...` column scheme into the same plain record shape `fetch()`
+    builds from the page's embedded JSON: `{"name", "team", "position",
+    "gameweeks": [{"gw", "minutes", "points"}, ...]}`. A blank gw{N}_xpts
+    cell means that gameweek just isn't in this row's window - it's left out
+    of `gameweeks` entirely, not treated as malformed data."""
+    reader = csv.DictReader(io.StringIO(text))
+    fieldnames = reader.fieldnames or []
+    gw_columns = sorted(int(m.group(1)) for name in fieldnames if (m := _GW_XPTS_RE.match(name)))
+
+    records: list[dict] = []
+    for row in reader:
+        gameweeks = []
+        for gw in gw_columns:
+            xp_raw = row.get(f"gw{gw}_xpts")
+            if xp_raw is None or xp_raw == "":
+                continue
+            mins_raw = row.get(f"gw{gw}_xmins")
+            minutes = float(mins_raw) if mins_raw not in (None, "") else None
+            gameweeks.append({"gw": gw, "minutes": minutes, "points": float(xp_raw)})
+
+        records.append(
+            {
+                "name": row.get("name", ""),
+                "team": row.get("team", ""),
+                "position": row.get("position"),
+                "gameweeks": gameweeks,
+            }
+        )
+
+    return records
+
+
+def _predictions_from_records(
+    records: list[dict],
+    players: dict[int, Player],
+    aliases: dict[str, int],
+) -> tuple[list[Prediction], list[ExternalRow]]:
+    """Match each record to a player via Task 7's `match_players` (name +
+    team), then emit one `Prediction` per (matched record, gameweek) pair.
+    `play_prob` is derived from the gameweek's minutes: `min(minutes / 90,
+    1.0)`, or `None` when minutes is `None`.
+
+    Shared by `parse_copilot_csv` (CSV rows) and `FplCopilot.fetch()` (the
+    page's embedded JSON) so matching and `Prediction` building happen
+    exactly once, regardless of which format the records came from. A
+    record missing a required field, or carrying a value of the wrong type,
+    raises `KeyError`/`TypeError`/`ValueError`/`AttributeError` - `fetch()`
+    wraps this call to turn those into `SourceError`.
+    """
+    rows = [
+        ExternalRow(
+            name=record["name"],
+            team=record["team"],
+            position=_map_position(record.get("position")),
+        )
+        for record in records
+    ]
+
+    matches, unmatched = match_players(rows, players, aliases)
+
+    predictions: list[Prediction] = []
+    for row_index, player_id in matches.items():
+        for gw_entry in records[row_index]["gameweeks"]:
+            gw = int(gw_entry["gw"])
+            minutes = gw_entry["minutes"]
+            points = gw_entry["points"]
+            play_prob = min(minutes / 90, 1.0) if minutes is not None else None
+            predictions.append(
+                Prediction(
+                    player_id=player_id,
+                    gameweek=gw,
+                    xp=float(points),
+                    play_prob=play_prob,
+                )
+            )
+
+    return predictions, unmatched
+
+
 def parse_copilot_csv(
     text: str,
     players: dict[int, Player],
@@ -118,43 +202,8 @@ def parse_copilot_csv(
     in the header. `play_prob` is derived from the row's minutes column:
     `min(minutes / 90, 1.0)`.
     """
-    reader = csv.DictReader(io.StringIO(text))
-    fieldnames = reader.fieldnames or []
-    gameweeks = sorted(int(m.group(1)) for name in fieldnames if (m := _GW_XPTS_RE.match(name)))
-
-    rows: list[ExternalRow] = []
-    records: list[dict[str, str]] = []
-    for record in reader:
-        rows.append(
-            ExternalRow(
-                name=record.get("name", ""),
-                team=record.get("team", ""),
-                position=_map_position(record.get("position")),
-            )
-        )
-        records.append(record)
-
-    matches, unmatched = match_players(rows, players, aliases)
-
-    predictions: list[Prediction] = []
-    for row_index, player_id in matches.items():
-        record = records[row_index]
-        for gw in gameweeks:
-            xp_raw = record.get(f"gw{gw}_xpts")
-            if xp_raw is None or xp_raw == "":
-                continue
-            mins_raw = record.get(f"gw{gw}_xmins")
-            play_prob = min(float(mins_raw) / 90, 1.0) if mins_raw else None
-            predictions.append(
-                Prediction(
-                    player_id=player_id,
-                    gameweek=gw,
-                    xp=float(xp_raw),
-                    play_prob=play_prob,
-                )
-            )
-
-    return predictions, unmatched
+    records = _records_from_csv(text)
+    return _predictions_from_records(records, players, aliases)
 
 
 def _json_container_end(text: str, start: int) -> int:
@@ -205,79 +254,47 @@ def _extract_seed_players(html: str) -> list[dict]:
     page's table (and its "Download CSV" button) renders from — it ships in
     the plain HTML response, no `/api/` call needed.
 
-    A flight payload can contain more than one `"players":[...]` substring
-    (e.g. a decoy list for some other widget), so every occurrence in every
-    chunk is checked — not just the first one found — and only a candidate
-    that actually looks like player projection data is accepted."""
+    Next.js can split a single flight payload across several `push` calls,
+    so every chunk is decoded first and joined back in order before any
+    searching happens — otherwise a `"players":[...]` array that straddles
+    two chunks would never be found whole in either one.
+
+    The joined payload can still contain more than one `"players":[...]`
+    substring (e.g. a decoy list for some other widget), so every occurrence
+    is checked — not just the first one found — and only a candidate that
+    actually looks like player projection data is accepted."""
+    chunks = []
     for match in _FLIGHT_PUSH_RE.finditer(html):
         try:
-            decoded = json.loads('"' + match.group(1) + '"')
+            chunks.append(json.loads('"' + match.group(1) + '"'))
         except json.JSONDecodeError:
             continue
 
-        search_from = 0
-        while True:
-            idx = decoded.find(_PLAYERS_MARKER, search_from)
-            if idx == -1:
-                break
-            search_from = idx + len(_PLAYERS_MARKER)
+    decoded = "".join(chunks)
 
-            array_start = search_from
-            while array_start < len(decoded) and decoded[array_start] in " \t\n":
-                array_start += 1
-            if array_start >= len(decoded) or decoded[array_start] != "[":
-                continue
+    search_from = 0
+    while True:
+        idx = decoded.find(_PLAYERS_MARKER, search_from)
+        if idx == -1:
+            break
+        search_from = idx + len(_PLAYERS_MARKER)
 
-            try:
-                array_end = _json_container_end(decoded, array_start)
-                candidate = json.loads(decoded[array_start:array_end])
-            except (ValueError, json.JSONDecodeError):
-                continue
+        array_start = search_from
+        while array_start < len(decoded) and decoded[array_start] in " \t\n":
+            array_start += 1
+        if array_start >= len(decoded) or decoded[array_start] != "[":
+            continue
 
-            if _looks_like_seed_players(candidate):
-                return candidate
+        try:
+            array_end = _json_container_end(decoded, array_start)
+            candidate = json.loads(decoded[array_start:array_end])
+        except (ValueError, json.JSONDecodeError):
+            continue
+
+        if _looks_like_seed_players(candidate):
+            return candidate
 
     return []
-
-
-def _csv_quote(value: str) -> str:
-    if re.search(r'[",\n]', value):
-        return '"' + value.replace('"', '""') + '"'
-    return value
-
-
-def _csv_text_from_players(players: list[dict]) -> str:
-    """Reconstruct the exact CSV text FPL Copilot's own "Download CSV"
-    button would produce for this player data (see module docstring for the
-    reverse-engineered column scheme)."""
-    gameweeks = sorted({gw["gw"] for player in players for gw in player.get("gameweeks", [])})
-
-    header = ["fpl_id", "name", "team", "position", "price"]
-    for gw in gameweeks:
-        header += [f"gw{gw}_xmins", f"gw{gw}_xpts"]
-
-    lines = [",".join(header)]
-    for player in players:
-        by_gw = {gw["gw"]: gw for gw in player.get("gameweeks", [])}
-        row = [
-            str(player.get("id", "")),
-            _csv_quote(str(player.get("name", ""))),
-            str(player.get("team", "")),
-            str(player.get("position", "")),
-            str(player.get("price", "")),
-        ]
-        for gw in gameweeks:
-            data = by_gw.get(gw)
-            if data is None:
-                row += ["", ""]
-            else:
-                # No rounding here: write the raw floats so the Predictions
-                # fetch() returns equal the page's JSON values exactly, not
-                # a display-rounded approximation of them.
-                row += [str(data["minutes"]), str(data["points"])]
-        lines.append(",".join(row))
-
-    return "\n".join(lines) + "\n"
 
 
 class FplCopilot:
@@ -296,25 +313,25 @@ class FplCopilot:
         self._aliases = aliases
 
     def fetch(self, gameweeks: range) -> list[Prediction]:
-        try:
-            response = self._http.get(self.url)
-        except httpx.TimeoutException as exc:
-            raise SourceError(f"timed out fetching {self.url}") from exc
-        except httpx.TransportError as exc:
-            raise SourceError(f"transport error fetching {self.url}") from exc
+        text = fetch_text(self._http, self.url)
 
-        if response.status_code >= 400:
-            raise SourceError(f"{response.status_code} fetching {self.url}")
-
-        seed_players = _extract_seed_players(response.text)
+        seed_players = _extract_seed_players(text)
         if not seed_players:
             raise SourceError(f"no player projections found on {self.url}")
 
-        csv_text = _csv_text_from_players(seed_players)
-        predictions, unmatched = parse_copilot_csv(csv_text, self._players, self._aliases)
+        try:
+            predictions, unmatched = _predictions_from_records(
+                seed_players, self._players, self._aliases
+            )
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise SourceError(f"malformed player data from {self.url}") from exc
 
         total_rows = len(seed_players)
-        if total_rows and len(unmatched) / total_rows > _UNMATCHED_THRESHOLD:
+        # A source this small drowning in a flat percentage (2 misses out of
+        # 25 rows failing a 5% cutoff) would sink consensus over noise, so
+        # the threshold is never less than 2 misses regardless of row count.
+        threshold = max(2, total_rows * _UNMATCHED_THRESHOLD)
+        if len(unmatched) > threshold:
             raise SourceError(
                 f"too many unmatched rows from {self.url}: {len(unmatched)}/{total_rows}"
             )
