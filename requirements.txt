@@ -1,6 +1,0 @@
-pandas
-numpy
-requests
-matplotlib
-scikit-learn
-beautifulsoup4
