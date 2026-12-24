@@ -25,6 +25,11 @@ Simulations behind likely ranges, "% beats rolling", confidence badges and Compa
 - Sample minutes from each player's playing probability, then points from the fitted residuals.
 - Run a few thousand simulations per plan and compare plans pairwise on the same draws.
 
+## Prediction sources
+- **Onside Arena:** per-player projections (next gameweek plus six, with start probability) exist, but only under `/api/`, which its robots.txt disallows for all crawlers. Its `llms.txt` advertises a CORS-open `/api/v1/*` API, and its `onside-football-mcp` server has a `get_player_projection` tool. Unblock by asking Onside for permission, or by building an adapter on their MCP server.
+- **FPL Copilot:** only the top 25 players are visible without a login, and its terms of service haven't been reviewed yet.
+- **Full-coverage multi-gameweek source:** v1 has none (FPL official covers the next gameweek only). Options: user-uploaded CSVs (e.g. FPL Form, legal for personal use), a source that grants permission, or the in-house model.
+
 ## Product
 - User accounts, then notifications: deadline reminder, price changes, injury news, plan changes.
 - Subscription, language.

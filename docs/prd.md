@@ -39,9 +39,9 @@ It has two layers:
 | Source id | Name | Horizon | Access |
 |---|---|---|---|
 | `consensus` | Consensus (default) | Any gameweek at least one source covers | Mean of the sources covering each player-gameweek |
-| `fpl_copilot` | FPL Copilot | 10 GWs | CSV download, fplcopilot.com/expected-points |
-| `onside` | Onside Arena | TBD in its adapter spike | JSON, onsidearena.com/api/v1/* |
-| `fpl_official` | FPL official | Next GW only | `ep_next` in bootstrap-static |
+| `fpl_official` | FPL official | Next GW only, all players | `ep_next` in bootstrap-static |
+| `fpl_copilot` | FPL Copilot | 10 GWs, **top 25 players only** without login | Embedded in the public fplcopilot.com/expected-points page. Consensus input only, not selectable alone |
+| `onside` | Onside Arena | **Deferred** | Per-player data sits under `/api/`, which its robots.txt disallows (checked 2026-12-25). See `later.md` |
 
 - A source can't be picked for a horizon longer than it covers.
 - Each source is shown with its name and a link back.
