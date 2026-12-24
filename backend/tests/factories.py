@@ -5,7 +5,10 @@ full_name, a default status of "a" (available) and chance_next of 1.0, so
 tests only need to override what they actually care about.
 """
 
+import re
 from datetime import UTC, datetime, timedelta
+
+import httpx
 
 from fpl_solver import rules
 from fpl_solver.domain import OwnedPlayer, Player, Prediction, SquadState
@@ -137,3 +140,59 @@ def make_bootstrap(players: dict[int, Player], gw_next: int = 10) -> dict:
         )
 
     return {"elements": elements, "teams": teams, "events": events}
+
+
+def make_entry_responses(
+    team_id: int,
+    *,
+    picks: dict[int, list[int]],
+    bank: dict[int, int],
+    started_event: int = 1,
+    transfers: list[dict] | None = None,
+    chips: list[dict] | None = None,
+    element_summaries: dict[int, list[dict]] | None = None,
+):
+    """Build a `httpx.MockTransport` handler serving one manager's entry/,
+    history/, transfers/, picks/ and element-summary/ JSON.
+
+    `picks` and `bank` are keyed by gameweek (only the gameweeks a test
+    actually expects to be queried need an entry). `element_summaries` is
+    keyed by player id; a player with no entry 404s, same as the real API
+    for an unknown id.
+    """
+    transfers = transfers if transfers is not None else []
+    chips = chips if chips is not None else []
+    element_summaries = element_summaries if element_summaries is not None else {}
+
+    picks_re = re.compile(rf"/api/entry/{team_id}/event/(\d+)/picks/")
+    summary_re = re.compile(r"/api/element-summary/(\d+)/")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+
+        if match := picks_re.fullmatch(path):
+            gw = int(match.group(1))
+            return httpx.Response(
+                200,
+                json={"picks": [{"element": pid} for pid in picks[gw]], "entry_history": {}},
+            )
+
+        if match := summary_re.fullmatch(path):
+            pid = int(match.group(1))
+            if pid not in element_summaries:
+                return httpx.Response(404)
+            return httpx.Response(200, json={"history": element_summaries[pid]})
+
+        if path == f"/api/entry/{team_id}/":
+            return httpx.Response(200, json={"id": team_id, "started_event": started_event})
+
+        if path == f"/api/entry/{team_id}/history/":
+            current = [{"event": gw, "bank": b} for gw, b in bank.items()]
+            return httpx.Response(200, json={"current": current, "chips": chips})
+
+        if path == f"/api/entry/{team_id}/transfers/":
+            return httpx.Response(200, json=transfers)
+
+        raise AssertionError(f"unexpected path requested: {path}")
+
+    return handler
