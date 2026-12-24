@@ -125,3 +125,58 @@ def test_containment_tier_matches_unique_substring_candidate():
 
     assert matches == {0: 1}
     assert unmatched == []
+
+
+def test_blank_name_unmatched():
+    players = {
+        1: make_player(
+            1, "FWD", team_id=1, web_name="Haaland", full_name="Erling Haaland", team_short="MCI"
+        ),
+    }
+    aliases = team_aliases(make_bootstrap(players))
+    rows = [ExternalRow(name="---", team="MCI", position="FWD")]
+
+    matches, unmatched = match_players(rows, players, aliases)
+
+    assert matches == {}
+    assert unmatched == rows
+
+
+def test_close_match_ambiguous_when_full_names_collide():
+    players = {
+        1: make_player(
+            1, "MID", team_id=1, web_name="J. Silva", full_name="Joao Silva", team_short="MCI"
+        ),
+        2: make_player(
+            2, "MID", team_id=1, web_name="J2. Silva", full_name="Joao Silva", team_short="MCI"
+        ),
+    }
+    aliases = team_aliases(make_bootstrap(players))
+    # Close to "Joao Silva" (ratio 0.95 > the 0.85 cutoff) but not an exact or
+    # containment match against either candidate, so this only resolves via tier 3.
+    rows = [ExternalRow(name="Joa Silva", team="MCI", position="MID")]
+
+    matches, unmatched = match_players(rows, players, aliases)
+
+    assert matches == {}
+    assert unmatched == rows
+
+
+def test_normalise_transliterates_non_decomposing_letters():
+    assert normalise("Ødegaard") == "odegaard"
+    assert normalise("Æsir Bjørn") == "aesir bjorn"
+
+
+def test_accents_match_non_decomposing_letter():
+    players = {
+        1: make_player(
+            1, "MID", team_id=1, web_name="Ødegaard", full_name="Martin Ødegaard", team_short="ARS"
+        ),
+    }
+    aliases = team_aliases(make_bootstrap(players))
+    rows = [ExternalRow(name="Odegaard", team="ARS", position="MID")]
+
+    matches, unmatched = match_players(rows, players, aliases)
+
+    assert matches == {0: 1}
+    assert unmatched == []

@@ -16,6 +16,29 @@ from fpl_solver.domain import Player, Position
 
 _NON_ALPHANUMERIC = re.compile(r"[^a-z0-9]+")
 
+# Latin letters NFKD doesn't decompose into a base letter + combining accent
+# (they're distinct code points, not accented variants), so they'd otherwise
+# vanish entirely once combining marks are stripped out.
+_TRANSLITERATION_TABLE = str.maketrans(
+    {
+        "ø": "o",
+        "Ø": "o",
+        "æ": "ae",
+        "Æ": "ae",
+        "œ": "oe",
+        "Œ": "oe",
+        "ß": "ss",
+        "þ": "th",
+        "Þ": "th",
+        "ð": "d",
+        "Ð": "d",
+        "ł": "l",
+        "Ł": "l",
+        "đ": "d",
+        "Đ": "d",
+    }
+)
+
 
 @dataclass(frozen=True)
 class ExternalRow:
@@ -25,8 +48,10 @@ class ExternalRow:
 
 
 def normalise(s: str) -> str:
-    """NFKD-normalise, strip accents, lowercase, collapse separators to single spaces."""
-    decomposed = unicodedata.normalize("NFKD", s)
+    """Transliterate non-decomposing Latin letters, NFKD-normalise, strip accents,
+    lowercase, and collapse separators to single spaces."""
+    transliterated = s.translate(_TRANSLITERATION_TABLE)
+    decomposed = unicodedata.normalize("NFKD", transliterated)
     without_accents = "".join(c for c in decomposed if not unicodedata.combining(c))
     return _NON_ALPHANUMERIC.sub(" ", without_accents.lower()).strip()
 
@@ -60,6 +85,11 @@ def match_players(
             unmatched.append(row)
             continue
 
+        name = normalise(row.name)
+        if not name:
+            unmatched.append(row)
+            continue
+
         candidates = [
             player
             for player in players.values()
@@ -68,7 +98,6 @@ def match_players(
             and (row.position is None or player.position == row.position)
         ]
 
-        name = normalise(row.name)
         player = (
             _unique_exact_match(candidates, name)
             or _unique_containment_match(candidates, name)
@@ -104,6 +133,13 @@ def _unique_containment_match(candidates: list[Player], name: str) -> Player | N
 
 
 def _unique_close_match(candidates: list[Player], name: str) -> Player | None:
-    by_full_name = {normalise(player.full_name): player for player in candidates}
-    hits = get_close_matches(name, by_full_name.keys(), n=2, cutoff=0.85)
-    return by_full_name[hits[0]] if len(hits) == 1 else None
+    groups: dict[str, list[Player]] = {}
+    for player in candidates:
+        groups.setdefault(normalise(player.full_name), []).append(player)
+
+    hits = get_close_matches(name, groups.keys(), n=2, cutoff=0.85)
+    if len(hits) != 1:
+        return None
+
+    group = groups[hits[0]]
+    return group[0] if len(group) == 1 else None
