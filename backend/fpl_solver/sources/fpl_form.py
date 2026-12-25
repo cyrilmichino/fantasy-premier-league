@@ -82,8 +82,13 @@ def parse_fpl_form_csv(text: str, valid_ids: set[int]) -> tuple[list[Prediction]
     malformed data. A genuinely malformed row (missing field, or a
     non-blank value that isn't numeric) raises `KeyError`/`ValueError`,
     left to the caller to turn into a `SourceError`.
+
+    shortcut: the real export response leads with a UTF-8 BOM (not present
+    in the fixture this was first built against), which would otherwise
+    glue itself onto the `ID` header and make every row look malformed;
+    stripped here rather than upgrading to `csv.Sniffer` or similar.
     """
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text.removeprefix("﻿")))
     gw_columns = sorted(
         int(m.group(1)) for name in (reader.fieldnames or []) if (m := _WITH_PROB_RE.match(name))
     )

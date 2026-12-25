@@ -25,15 +25,21 @@ Simulations behind likely ranges, "% beats rolling", confidence badges and Compa
 - Sample minutes from each player's playing probability, then points from the fitted residuals.
 - Run a few thousand simulations per plan and compare plans pairwise on the same draws.
 
+## Engine
+- A solve that hits its time limit without finding a feasible plan still reads to the user as "no more plans" - indistinguishable from the search space genuinely being exhausted.
+- The ILP is rebuilt from scratch for every alternative plan, rather than warm-started from the previous solve.
+- Equal-value alternatives can show up as distinct plans, since nothing dedupes plans that land on the same net xP via a different set of transfers.
+- FPL Form relies on an unofficial CSV export endpoint (`export-fpl-form-data.php`), not a documented API - it could change or disappear without notice.
+- Pundit's double-gameweek rows (two records for the same player and gameweek) were not yet seen live; they're handled by summing `xp` and taking the max `play_prob`, unverified against a real double gameweek.
+
 ## Prediction sources
 - **Onside Arena:** per-player projections (next gameweek plus six, with start probability) exist, but only under `/api/`, which its robots.txt disallows for all crawlers. Its `llms.txt` advertises a CORS-open `/api/v1/*` API, and its `onside-football-mcp` server has a `get_player_projection` tool. Unblock by asking Onside for permission, or by building an adapter on their MCP server.
 - **FPL Copilot:** only the top 25 players are visible without a login, and its terms of service haven't been reviewed yet.
-- **Full-coverage multi-gameweek source:** v1 has none (FPL official covers the next gameweek only). Options: user-uploaded CSVs (e.g. FPL Form, legal for personal use), a source that grants permission, or the in-house model.
 
 ## Product
 - User accounts, then notifications: deadline reminder, price changes, injury news, plan changes.
 - Subscription, language.
-- User-uploaded CSVs for sources that can't be redistributed (FPL Form, FPL Review, Fantasy Football Pundit), mapped to the same internal prediction format and visible only to the uploader.
+- User-uploaded CSVs for sources that can't be redistributed (e.g. FPL Review), mapped to the same internal prediction format and visible only to the uploader.
 - Comparisons page: source accuracy per gameweek from the captured snapshots.
 - The in-house ML prediction model (shown as "Fantasy Solver · ours"), trained on FPL performance data.
 - MCP server over the API so agents can call the tool.

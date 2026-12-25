@@ -70,6 +70,22 @@ def test_unmatched_id_dropped_and_counted():
     assert int(rows[0]["ID"]) not in {p.player_id for p in predictions}
 
 
+def test_leading_bom_is_stripped():
+    """The real export response leads with a UTF-8 BOM (discovered via a live
+    smoke run, not present in the fixture) - without stripping it, it glues
+    onto `ID` and every row looks malformed."""
+    text = "﻿" + (
+        "ID,Name,Team,Pos,Price,17_pts_no_prob,17_prob,17_with_prob\n"
+        "1,Raya,ARS,GK,6.2,3.57,0.94,3.36\n"
+    )
+
+    predictions, unmatched, total_rows = parse_fpl_form_csv(text, {1})
+
+    assert unmatched == 0
+    assert total_rows == 1
+    assert predictions[0].player_id == 1
+
+
 def test_malformed_row_raises_value_error():
     broken = "ID,Name,Team,Pos,Price,17_pts_no_prob,17_prob,17_with_prob\n1,Raya,ARS,GK,6.2,x,0.9,y\n"
 

@@ -17,11 +17,13 @@ from fpl_solver.fpl_api import FplClient, next_gameweek, parse_gameweeks, parse_
 from fpl_solver.sources.base import SourceError, coverage
 from fpl_solver.sources.consensus import consensus
 from fpl_solver.sources.fpl_copilot import FplCopilot
+from fpl_solver.sources.fpl_form import FplForm
 from fpl_solver.sources.fpl_official import FplOfficial
 from fpl_solver.sources.matching import team_aliases
+from fpl_solver.sources.pundit import Pundit
 from fpl_solver.sources.recent_form import RecentForm
 
-SOURCE_IDS = ("consensus", "recent_form", "fpl_official")
+SOURCE_IDS = ("consensus", "recent_form", "pundit", "fpl_form", "fpl_official")
 
 
 def fetch_predictions(
@@ -36,11 +38,19 @@ def fetch_predictions(
     if source_id == "recent_form":
         return RecentForm(client, parse_players(bootstrap), next_gw).fetch(gameweeks)
 
+    if source_id == "pundit":
+        return Pundit(http, bootstrap).fetch(gameweeks)
+
+    if source_id == "fpl_form":
+        return FplForm(http, bootstrap).fetch(gameweeks)
+
     if source_id == "consensus":
         players = parse_players(bootstrap)
         sources = (
             FplOfficial(bootstrap, next_gw),
             RecentForm(client, players, next_gw),
+            Pundit(http, bootstrap),
+            FplForm(http, bootstrap),
             FplCopilot(http, players, team_aliases(bootstrap)),
         )
         by_source: dict[str, list[Prediction]] = {}

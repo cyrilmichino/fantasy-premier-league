@@ -38,20 +38,24 @@ It has two layers:
 ### Prediction sources at launch
 | Source id | Name | Horizon | Access |
 |---|---|---|---|
-| `consensus` | Consensus (default) | Any gameweek at least one source covers | Mean of the sources covering each player-gameweek |
-| `fpl_official` | FPL official | Next GW only, all players | `ep_next` in bootstrap-static |
-| `fpl_copilot` | FPL Copilot | 10 GWs, **top 25 players only** without login | Embedded in the public fplcopilot.com/expected-points page. Consensus input only, not selectable alone |
+| `consensus` | Consensus (default) | Any gameweek at least one **full** source covers | Mean of the full sources covering each player-gameweek, plus FPL Copilot (**partial**) where it also covers that player-gameweek |
+| `fpl_official` | FPL official | Next GW only, all players (**full**) | `ep_next` in bootstrap-static |
+| `recent_form` | Recent form (baseline) | Any scheduled GW, all players (**full**) | Per-fixture scoring rate over the last 5 finished GWs, from the FPL API |
+| `pundit` | Fantasy Football Pundit | ~6 GWs, ~349 regulars (**full**) | Scraped from its points-predictor page; players matched by FPL's own player code |
+| `fpl_form` | FPL Form | Rest of the season, all players (**full**) | Scraped via its CSV export endpoint |
+| `fpl_copilot` | FPL Copilot | 10 GWs, **top 25 players only** (**partial**), without login | Scraped from the public fplcopilot.com/expected-points page. Consensus input only, not selectable alone |
 | `onside` | Onside Arena | **Deferred** | Per-player data sits under `/api/`, which its robots.txt disallows (checked 2026-12-25). See `later.md` |
 
 - A source can't be picked for a horizon longer than it covers.
 - Each source is shown with its name and a link back.
-- Before going public, email FPL Copilot and Onside Arena for reuse permission.
-- FPL Form, FPL Review and Fantasy Football Pundit become user-uploaded CSVs after v1, because their data can't be redistributed.
+- Every source covers either **all** players for a gameweek it reports at all (**full**) or a known subset (**partial**, e.g. FPL Copilot's top 25). `consensus` is available for a gameweek once at least one full source covers it; partial sources only ever add to that coverage, never grant it alone.
+- **Scraping rules:** only pages a target's `robots.txt` allows are fetched, with a generic User-Agent, one request per source per run, and no logins. Permission will be sought from Pundit, FPL Form and FPL Copilot before any public launch; FPL Form's terms currently say its export is for personal use only, which this not-yet-public tool satisfies.
 
-### Data capture
-- Predictions are snapshotted per source per gameweek shortly before each deadline (the deadline comes from the FPL API) and daily otherwise.
-- Actual points are stored per player per gameweek once the gameweek finishes.
-- Comparisons ("Model accuracy · coming soon") ships once enough gameweeks have been captured.
+### Weekly data cycle
+- Every source is snapshotted daily at 06:00 UK time, and again 60 minutes before each gameweek's deadline (the deadline comes from the FPL API) - that pre-deadline snapshot is the one graded for accuracy.
+- Actual points are pulled once FPL's `event-status` endpoint reports the gameweek as final, read from `event/{gw}/live`.
+- Phase 1 has no storage or scheduler yet: the CLI scrapes every source live on every run. Snapshotting and this cycle arrive in phase 2.
+- Comparisons ("Model accuracy · coming soon") ship once enough gameweeks have been captured.
 
 ### Frontend
 - The design reference is the `FPL Solver v2` page of the Claude Design project at https://claude.ai/code/artifact/ecd9becf-8464-4ad8-b60e-765531c92f7f (`FPL Solver` and `App Shell` are earlier iterations), with these changes:
