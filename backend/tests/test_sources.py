@@ -1,3 +1,5 @@
+from urllib.parse import parse_qs
+
 import httpx
 import pytest
 
@@ -30,6 +32,28 @@ def test_fetch_text_raises_source_error_on_request_error():
     http = httpx.Client(transport=httpx.MockTransport(handler))
     with pytest.raises(SourceError):
         fetch_text(http, "https://example.com")
+
+
+def test_fetch_text_post_sends_method_and_form_data():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["body"] = parse_qs(request.content.decode())
+        return httpx.Response(200, text="ok")
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    result = fetch_text(http, "https://example.com", method="POST", data={"a": 1})
+
+    assert result == "ok"
+    assert captured["method"] == "POST"
+    assert captured["body"]["a"] == ["1"]
+
+
+def test_fetch_text_post_raises_source_error_on_non_2xx():
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+    with pytest.raises(SourceError):
+        fetch_text(http, "https://example.com", method="POST", data={"a": 1})
 
 
 def test_official_only_covers_next_gw():
