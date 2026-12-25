@@ -93,9 +93,12 @@ def main(
     try:
         bootstrap = client.bootstrap()
         players = parse_players(bootstrap)
-        next_gw = next_gameweek(parse_gameweeks(bootstrap)).id
 
         try:
+            # `next_gameweek` raises ValueError("season finished") once the season has no
+            # upcoming gameweek left; `load_squad` raises ValueError for a team with no
+            # completed gameweek yet. Both map to exit 2, same as `TeamNotFound` below.
+            next_gw = next_gameweek(parse_gameweeks(bootstrap)).id
             squad = load_squad(client, args.team_id, players, next_gw, args.free_transfers)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)

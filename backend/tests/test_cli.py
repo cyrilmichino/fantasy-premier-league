@@ -70,6 +70,29 @@ def test_cli_unknown_team_exit_2(capsys):
     assert "No team 999 exists this season" in capsys.readouterr().err
 
 
+def test_cli_season_finished_exit_2(capsys):
+    """No event has `is_next` set (gw_next out of range) -> `next_gameweek` raises
+    ValueError("season finished"), which must map to exit 2 like the other ValueErrors."""
+    pool = make_pool()
+    bootstrap = make_bootstrap(pool, gw_next=39)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/bootstrap-static/":
+            return httpx.Response(200, json=bootstrap)
+        raise AssertionError(f"unexpected path requested: {request.url.path}")
+
+    client = FplClient(http=httpx.Client(transport=httpx.MockTransport(handler)), base_url=BASE_URL)
+
+    exit_code = main(
+        ["plan", "--team-id", "1", "--free-transfers", "2", "--source", "fpl_official", "--horizon", "1"],
+        client=client,
+        http=_dead_http(),
+    )
+
+    assert exit_code == 2
+    assert "season finished" in capsys.readouterr().err
+
+
 def test_cli_infeasible_exit_4(capsys):
     pool = make_pool()
     client = _client(pool)
