@@ -39,15 +39,15 @@ def solve(
     cands = sorted(owned) + buyable
 
     prob = pulp.LpProblem("fpl", pulp.LpMaximize)
-    buy = {p: pulp.LpVariable(f"in_{p}", cat="Binary") for p in buyable}
+    buy = {p: prob.add_variable(f"in_{p}", cat="Binary") for p in buyable}
     out = {
-        p: pulp.LpVariable(f"out_{p}", 0, 0 if p in settings.locked else 1, cat="Binary")
+        p: prob.add_variable(f"out_{p}", 0, 0 if p in settings.locked else 1, cat="Binary")
         for p in owned
     }
     x = {p: 1 - out[p] for p in owned} | {p: buy[p] for p in buyable}
-    s = {(p, g): pulp.LpVariable(f"s_{p}_{g}", cat="Binary") for p in cands for g in gws}
-    c = {(p, g): pulp.LpVariable(f"c_{p}_{g}", cat="Binary") for p in cands for g in gws}
-    h = pulp.LpVariable("h", 0, settings.max_hits if settings.allow_hits else 0, cat="Integer")
+    s = {(p, g): prob.add_variable(f"s_{p}_{g}", cat="Binary") for p in cands for g in gws}
+    c = {(p, g): prob.add_variable(f"c_{p}_{g}", cat="Binary") for p in cands for g in gws}
+    h = prob.add_variable("h", 0, settings.max_hits if settings.allow_hits else 0, cat="Integer")
 
     prob += (
         pulp.lpSum(
@@ -96,7 +96,10 @@ def solve(
             >= 1
         )
 
-    status = prob.solve(pulp.PULP_CBC_CMD(msg=False, timeLimit=20))
+    # shortcut: runs the CBC binary bundled with PuLP 3 (PULP_CBC_CMD is deprecated),
+    # PuLP 4.0 drops it; switch to pulp[cbc] and plain COIN_CMD() then.
+    solver = pulp.COIN_CMD(path=pulp.apis.coin_api.pulp_cbc_path, msg=False, timeLimit=20)
+    status = prob.solve(solver)
     if pulp.LpStatus[status] != "Optimal":
         raise InfeasibleError(f"no feasible plan (solver status: {pulp.LpStatus[status]})")
 
