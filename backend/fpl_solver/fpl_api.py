@@ -19,7 +19,7 @@ from fpl_solver.domain import Gameweek, Player
 BASE_URL = "https://fantasy.premierleague.com/api/"
 
 _TIMEOUT_SECONDS = 10.0
-_USER_AGENT = "fpl-solver/0.1"
+USER_AGENT = "fpl-solver/0.1"
 
 POSITION_NAMES: dict[int, str] = {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}
 
@@ -36,7 +36,7 @@ class FplClient:
     def __init__(self, http: httpx.Client | None = None, base_url: str = BASE_URL) -> None:
         self._owns_http = http is None
         self._http = http or httpx.Client(
-            timeout=_TIMEOUT_SECONDS, headers={"User-Agent": _USER_AGENT}
+            timeout=_TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}
         )
         self._base_url = base_url
         self._bootstrap: dict | None = None
