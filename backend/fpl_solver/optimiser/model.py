@@ -102,6 +102,9 @@ def solve(
     status = prob.solve(solver)
     if pulp.LpStatus[status] != "Optimal":
         raise InfeasibleError(f"no feasible plan (solver status: {pulp.LpStatus[status]})")
+    # A time-limited stop with an incumbent still reports status Optimal; sol_status tells.
+    if prob.sol_status != pulp.LpSolutionOptimal:
+        raise InfeasibleError("solver stopped before proving the best plan; try a shorter horizon")
 
     def on(var) -> bool:
         return round(var.value()) == 1

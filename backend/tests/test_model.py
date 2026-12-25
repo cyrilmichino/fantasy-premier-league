@@ -1,3 +1,4 @@
+import pulp
 import pytest
 
 from fpl_solver.optimiser.model import solve
@@ -179,3 +180,19 @@ def test_solve_on_600_player_pool():
     assert len(pool) == 601
     plan = solve(squad, pool, preds, Settings(allow_hits=True))
     assert plan.transfers_in == (999,)
+
+
+def test_time_limited_solve_raises(monkeypatch):
+    # CBC "Stopped on time" with an incumbent comes back as status Optimal but
+    # sol_status IntegerFeasible; simulate that on top of a real solve.
+    real_solve = pulp.LpProblem.solve
+
+    def stopped_on_time(self, *args, **kwargs):
+        status = real_solve(self, *args, **kwargs)
+        self.sol_status = pulp.LpSolutionIntegerFeasible
+        return status
+
+    monkeypatch.setattr(pulp.LpProblem, "solve", stopped_on_time)
+    squad, pool, preds = _setup()
+    with pytest.raises(InfeasibleError, match="stopped before proving the best plan"):
+        solve(squad, pool, preds, Settings())
