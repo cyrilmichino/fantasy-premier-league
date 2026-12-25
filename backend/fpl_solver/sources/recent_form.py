@@ -50,6 +50,10 @@ class RecentForm:
 
         preds = []
         for player in self._players.values():
+            # shortcut: uses the player's current club fixture count for the whole
+            # window, so a mid-window transfer mismatches points (earned at his old
+            # club) against fixtures (his new club's) - upgrade to per-week team
+            # history if that skews the baseline too much in practice.
             played = team_fixtures_played[player.team_id]
             per_fixture = points[player.id] / played if played else 0.0
             for gw in gameweeks:
