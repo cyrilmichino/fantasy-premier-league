@@ -25,8 +25,9 @@ def _client(
     live: dict[int, dict] | None = None,
     fixtures: list[dict] | None = None,
     calls: list[str] | None = None,
+    not_data_checked: frozenset[int] = frozenset(),
 ) -> FplClient:
-    bootstrap = make_bootstrap(players, gw_next=gw_next)
+    bootstrap = make_bootstrap(players, gw_next=gw_next, not_data_checked=not_data_checked)
     live = live or {}
     fixtures = fixtures if fixtures is not None else []
 
@@ -86,7 +87,8 @@ def test_blank_and_double_in_horizon():
     players = {1: player}
     live = {gw: _live_payload({1: 2}) for gw in range(5, 10)}  # 10 pts / 5 fixtures = 2.0
     fixtures = [_fixture(gw, 1, 99) for gw in range(5, 10)]
-    # GW12: no fixture for team 1 (blank). GW13: double.
+    # GW12: no fixture for team 1 (blank), but other teams play. GW13: double.
+    fixtures += [_fixture(12, 97, 98)]
     fixtures += [_fixture(13, 1, 99), _fixture(13, 98, 1)]
     client = _client(gw_next=10, players=players, live=live, fixtures=fixtures)
 
@@ -152,3 +154,98 @@ def test_one_request_per_past_week_plus_fixtures():
     assert calls.count("/api/bootstrap-static/") == 1
     assert calls.count("/api/fixtures/") == 1
     assert len([c for c in calls if c.startswith("/api/event/") and c.endswith("/live/")]) == 5
+
+
+def test_live_fetch_failure_raises_source_error():
+    player = make_player(1, "MID", team_id=1)
+    players = {1: player}
+    bootstrap = make_bootstrap(players, gw_next=10)
+    fixtures = [_fixture(gw, 1, 99) for gw in range(5, 11)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/bootstrap-static/":
+            return httpx.Response(200, json=bootstrap)
+        if path == "/api/fixtures/":
+            return httpx.Response(200, json=fixtures)
+        if path == "/api/event/9/live/":
+            return httpx.Response(503)
+        if path.startswith("/api/event/") and path.endswith("/live/"):
+            return httpx.Response(200, json=_live_payload({1: 2}))
+        raise AssertionError(f"unexpected path requested: {path}")
+
+    client = FplClient(http=httpx.Client(transport=httpx.MockTransport(handler)), base_url=BASE_URL)
+
+    with pytest.raises(SourceError):
+        RecentForm(client, players, next_gw=10).fetch(range(10, 11))
+
+
+def test_malformed_live_payload_raises_source_error():
+    player = make_player(1, "MID", team_id=1)
+    players = {1: player}
+    live = {gw: {"elements": [{"id": 1}]} for gw in range(5, 10)}  # missing "stats"
+    fixtures = [_fixture(gw, 1, 99) for gw in range(5, 11)]
+    client = _client(gw_next=10, players=players, live=live, fixtures=fixtures)
+
+    with pytest.raises(SourceError):
+        RecentForm(client, players, next_gw=10).fetch(range(10, 11))
+
+
+def test_no_fixture_data_in_window_raises():
+    player = make_player(1, "MID", team_id=1)
+    players = {1: player}
+    live = {gw: _live_payload({1: 2}) for gw in range(5, 10)}
+    client = _client(gw_next=10, players=players, live=live, fixtures=[])
+
+    with pytest.raises(SourceError, match="no fixture data for the recent-form window"):
+        RecentForm(client, players, next_gw=10).fetch(range(10, 11))
+
+
+def test_fully_blank_gameweek_omitted():
+    player = make_player(1, "MID", team_id=1)
+    players = {1: player}
+    live = {gw: _live_payload({1: 2}) for gw in range(5, 10)}
+    fixtures = [_fixture(gw, 1, 99) for gw in range(5, 10)]
+    fixtures += [_fixture(13, 1, 99)]  # GW12 has no fixture scheduled for anyone
+    client = _client(gw_next=10, players=players, live=live, fixtures=fixtures)
+
+    preds = RecentForm(client, players, next_gw=10).fetch(range(12, 14))
+
+    by_gw = {p.gameweek: p.xp for p in preds}
+    assert 12 not in by_gw
+    assert 13 in by_gw
+
+
+def test_unavailable_status_zeroes_entire_horizon():
+    player = make_player(1, "MID", team_id=1, status="u")
+    players = {1: player}
+    live = {gw: _live_payload({1: 4}) for gw in range(5, 10)}  # would be per_fixture 4.0
+    fixtures = [_fixture(gw, 1, 99) for gw in range(5, 12)]
+    client = _client(gw_next=10, players=players, live=live, fixtures=fixtures)
+
+    preds = RecentForm(client, players, next_gw=10).fetch(range(10, 12))
+
+    assert all(p.xp == 0.0 for p in preds)
+    assert len(preds) == 2
+
+
+def test_latest_finished_not_checked_excluded():
+    player = make_player(1, "MID", team_id=1)
+    players = {1: player}
+    live = {1: _live_payload({1: 3}), 2: _live_payload({1: 3}), 3: _live_payload({1: 100})}
+    fixtures = [_fixture(gw, 1, 99) for gw in range(1, 5)]
+    calls: list[str] = []
+    client = _client(
+        gw_next=4,
+        players=players,
+        live=live,
+        fixtures=fixtures,
+        calls=calls,
+        not_data_checked=frozenset({3}),
+    )
+
+    preds = RecentForm(client, players, next_gw=4).fetch(range(4, 5))
+
+    assert preds[0].xp == 3.0  # (3 + 3) / 2 fixtures; GW3 excluded despite being finished
+    live_calls = sorted(c for c in calls if c.startswith("/api/event/"))
+    assert live_calls == ["/api/event/1/live/", "/api/event/2/live/"]

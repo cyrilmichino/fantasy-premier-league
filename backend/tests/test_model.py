@@ -141,8 +141,9 @@ def test_gameweek_with_any_prediction_counts_as_covered():
     plan = solve(squad, pool, preds, Settings(horizon=2))
 
     # A gameweek with just 3 predictions in the whole pool still counts as
-    # covered; players missing a GW11 prediction simply score 0 that week.
-    assert plan.xp_by_gw[11] < plan.xp_by_gw[10]
+    # covered; players missing a GW11 prediction simply score 0 that week, so
+    # only a transferred-in, captained covered player scores: 2.0 x 2 (captain).
+    assert plan.xp_by_gw[11] == pytest.approx(4.0)
 
 
 @pytest.mark.parametrize(

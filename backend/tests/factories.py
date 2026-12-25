@@ -98,7 +98,9 @@ def flat_predictions(
     ]
 
 
-def make_bootstrap(players: dict[int, Player], gw_next: int = 10) -> dict:
+def make_bootstrap(
+    players: dict[int, Player], gw_next: int = 10, not_data_checked: frozenset[int] = frozenset()
+) -> dict:
     player_list = list(players.values()) if hasattr(players, "values") else list(players)
 
     elements = []
@@ -136,6 +138,7 @@ def make_bootstrap(players: dict[int, Player], gw_next: int = 10) -> dict:
                 "finished": gw < gw_next,
                 "is_current": gw == gw_next - 1,
                 "is_next": gw == gw_next,
+                "data_checked": gw < gw_next and gw not in not_data_checked,
             }
         )
 

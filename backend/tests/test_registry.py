@@ -132,3 +132,35 @@ def test_recent_form_selectable():
 
     assert len(preds) == len(pool)
     assert all(p.gameweek == 10 and p.xp == 2.0 and p.play_prob == 1.0 for p in preds)
+
+
+def test_consensus_skips_recent_form_failing_for_real(capsys):
+    """Recent form fails on malformed live data (not monkeypatched): consensus
+    should still return the other sources' predictions, with a warning."""
+    pool = make_pool()
+    bootstrap = make_bootstrap(pool, gw_next=10)
+    team_ids = {p.team_id for p in pool.values()}
+    fixtures = [
+        {"event": gw, "team_h": team_id, "team_a": 99} for team_id in team_ids for gw in range(5, 11)
+    ]
+    live_bad = {gw: {"elements": [{"id": pid} for pid in pool]} for gw in range(5, 10)}  # no "stats"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/bootstrap-static/":
+            return httpx.Response(200, json=bootstrap)
+        if path == "/api/fixtures/":
+            return httpx.Response(200, json=fixtures)
+        if path.startswith("/api/event/") and path.endswith("/live/"):
+            gw = int(path.split("/")[3])
+            return httpx.Response(200, json=live_bad.get(gw, {"elements": []}))
+        raise AssertionError(f"unexpected path requested: {path}")
+
+    client = FplClient(http=httpx.Client(transport=httpx.MockTransport(handler)), base_url=BASE_URL)
+
+    preds = fetch_predictions("consensus", range(10, 11), client=client, http=_http(404))
+
+    assert len(preds) == len(pool)
+    assert all(p.gameweek == 10 and p.xp == 2.0 for p in preds)  # from FplOfficial's ep_next
+    err = capsys.readouterr().err
+    assert "warning" in err and "Recent form" in err
