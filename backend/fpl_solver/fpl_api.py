@@ -9,6 +9,7 @@ rarely. The parsers below turn the raw bootstrap JSON into `Player` /
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 from typing import Self
 
@@ -91,6 +92,12 @@ class FplClient:
     def element_summary(self, player_id: int) -> dict:
         return self._get(f"element-summary/{player_id}/")
 
+    def event_live(self, gw: int) -> dict:
+        return self._get(f"event/{gw}/live/")
+
+    def fixtures(self) -> list[dict]:
+        return self._get("fixtures/")
+
 
 def parse_players(bootstrap: dict) -> dict[int, Player]:
     team_short = {team["id"]: team["short_name"] for team in bootstrap["teams"]}
@@ -141,3 +148,15 @@ def next_gameweek(gameweeks: list[Gameweek]) -> Gameweek:
         if gameweek.is_next:
             return gameweek
     raise ValueError("season finished")
+
+
+def team_fixture_counts(fixtures: list[dict]) -> dict[tuple[int, int], int]:
+    """Count fixtures per (team_id, gameweek), skipping null events."""
+    counter: Counter[tuple[int, int]] = Counter()
+    for fixture in fixtures:
+        event = fixture.get("event")
+        if event is None:
+            continue
+        counter[(fixture["team_h"], event)] += 1
+        counter[(fixture["team_a"], event)] += 1
+    return dict(counter)
