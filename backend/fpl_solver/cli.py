@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 import httpx
 
@@ -42,12 +44,30 @@ def _checked(cast, ok, what: str):
     return parse
 
 
+def _load_dotenv(path: Path = Path(".env")) -> None:
+    """Read KEY=VALUE lines from `.env` in the working directory; the real environment wins."""
+    if not path.is_file():
+        return
+    for line in path.read_text().splitlines():
+        key, sep, value = line.partition("=")
+        key = key.strip()
+        if sep and key and not key.startswith("#"):
+            os.environ.setdefault(key, value.strip().strip("\"'"))
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="fpl_solver")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     plan = subparsers.add_parser("plan")
-    plan.add_argument("--team-id", type=int, required=True)
+    default_team = os.environ.get("FPL_TEAM_ID")
+    plan.add_argument(
+        "--team-id",
+        type=int,
+        default=default_team,
+        required=default_team is None,
+        help="defaults to FPL_TEAM_ID from the environment or .env",
+    )
     plan.add_argument("--free-transfers", type=int, required=True, choices=range(6))
     plan.add_argument("--source", choices=SOURCE_IDS, default="consensus")
     plan.add_argument("--horizon", type=int, choices=range(1, 7), default=5)
@@ -95,6 +115,7 @@ def main(
     client: FplClient | None = None,
     http: httpx.Client | None = None,
 ) -> int:
+    _load_dotenv()
     args = _build_parser().parse_args(argv)
 
     owns_client = client is None

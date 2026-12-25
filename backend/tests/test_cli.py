@@ -202,3 +202,46 @@ def test_cli_free_hit_header_shows_effective_horizon(capsys):
 
     assert exit_code == 0
     assert "· horizon 1 ·" in capsys.readouterr().out
+
+
+def _plan_without_team_id(client):
+    return main(
+        ["plan", "--free-transfers", "2", "--source", "fpl_official", "--horizon", "1"],
+        client=client,
+        http=_dead_http(),
+    )
+
+
+def test_team_id_defaults_to_env(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FPL_TEAM_ID", "1")
+    assert _plan_without_team_id(_client(make_pool())) == 0
+    assert "Recommendation:" in capsys.readouterr().out
+
+
+def test_team_id_read_from_dotenv_file(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("FPL_TEAM_ID", raising=False)
+    (tmp_path / ".env").write_text("# my team\nFPL_TEAM_ID=1\n")
+    assert _plan_without_team_id(_client(make_pool())) == 0
+    assert "Recommendation:" in capsys.readouterr().out
+
+
+def test_team_id_flag_overrides_env(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FPL_TEAM_ID", "999")  # unknown team
+    exit_code = main(
+        ["plan", "--team-id", "1", "--free-transfers", "2", "--source", "fpl_official", "--horizon", "1"],
+        client=_client(make_pool()),
+        http=_dead_http(),
+    )
+    assert exit_code == 0
+
+
+def test_missing_team_id_exits_2(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("FPL_TEAM_ID", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        _plan_without_team_id(_client(make_pool()))
+    assert exc.value.code == 2
+    assert "--team-id" in capsys.readouterr().err

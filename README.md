@@ -21,6 +21,17 @@ Your team ID is the number FPL uses for your team in web addresses.
 
 The FPL mobile app doesn't show the address bar. Open the website in your phone's browser and follow the steps above.
 
+### Save it (optional)
+
+To skip typing `--team-id` every week, save your ID in `backend/.env`:
+
+```
+cd backend
+cp .env.example .env    # then set FPL_TEAM_ID=<your id>
+```
+
+The CLI reads `FPL_TEAM_ID` from `.env` (or from the environment) whenever you leave out `--team-id`, and `--team-id` on the command line still wins. `.env` is git-ignored, so your ID stays on your machine.
+
 ## Weekly use
 
 1. In the FPL app or on the website, open **Transfers** and note the free transfers you have **left right now**. If you've already made transfers this gameweek, use the number FPL shows after them, because the tool already counts those transfers. This is the one thing the tool can't read for you.
@@ -28,7 +39,7 @@ The FPL mobile app doesn't show the address bar. Open the website in your phone'
 
    ```
    cd backend
-   .venv/bin/python -m fpl_solver plan --team-id <YOUR_TEAM_ID> --free-transfers <N>
+   .venv/bin/python -m fpl_solver plan --free-transfers <N>    # add --team-id <ID> if it isn't saved in .env
    ```
 
 Your squad, bank and selling prices are pulled from FPL automatically, including transfers you've already made this gameweek. By default the tool averages every prediction source ("consensus") over the next 5 gameweeks, weighting each later gameweek 0.9× the one before it.
