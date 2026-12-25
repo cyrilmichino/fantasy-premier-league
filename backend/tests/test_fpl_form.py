@@ -206,6 +206,23 @@ def test_fetch_raises_source_error_on_malformed_csv():
         source.fetch(range(17, 18))
 
 
+def test_fetch_raises_source_error_on_truncated_row():
+    """A short row leaves `DictReader` filling the missing trailing cells
+    (here, every gw column) with `None` rather than an empty string - that
+    used to raise an uncaught `AttributeError`/`TypeError` from
+    `None.strip()`/`int(None)` instead of a `SourceError`."""
+    truncated = (
+        "ID,Name,Team,Pos,Price,17_pts_no_prob,17_prob,17_with_prob\n5,X,ARS,MID,50\n"
+    )
+    transport = httpx.MockTransport(lambda request: _csv_response(truncated))
+    http = httpx.Client(transport=transport)
+
+    source = FplForm(http, {"elements": [{"id": 5}]})
+
+    with pytest.raises(SourceError):
+        source.fetch(range(17, 18))
+
+
 def test_fetch_tolerates_two_unmatched_of_30_rows():
     rows = _fixture_rows()
     assert len(rows) == 30

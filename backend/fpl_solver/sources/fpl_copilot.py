@@ -87,7 +87,7 @@ import re
 import httpx
 
 from fpl_solver.domain import Player, Prediction
-from fpl_solver.sources.base import SourceError, fetch_text
+from fpl_solver.sources.base import SourceError, check_unmatched, fetch_text
 from fpl_solver.sources.matching import ExternalRow, match_players
 from fpl_solver.sources.nextjs import flight_text, json_container_end
 
@@ -95,8 +95,6 @@ _GW_XPTS_RE = re.compile(r"^gw(\d+)_xpts$")
 
 _VALID_POSITIONS = {"GK", "DEF", "MID", "FWD"}
 _POSITION_ALIASES = {"GKP": "GK", "FW": "FWD"}
-
-_UNMATCHED_THRESHOLD = 0.05
 
 _PLAYERS_MARKER = '"players":'
 
@@ -293,13 +291,6 @@ class FplCopilot:
             raise SourceError(f"malformed player data from {self.url}") from exc
 
         total_rows = len(seed_players)
-        # A source this small drowning in a flat percentage (2 misses out of
-        # 25 rows failing a 5% cutoff) would sink consensus over noise, so
-        # the threshold is never less than 2 misses regardless of row count.
-        threshold = max(2, total_rows * _UNMATCHED_THRESHOLD)
-        if len(unmatched) > threshold:
-            raise SourceError(
-                f"too many unmatched rows from {self.url}: {len(unmatched)}/{total_rows}"
-            )
+        check_unmatched(len(unmatched), total_rows, self.url)
 
         return [p for p in predictions if p.gameweek in gameweeks]

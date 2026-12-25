@@ -60,13 +60,11 @@ import re
 import httpx
 
 from fpl_solver.domain import Prediction
-from fpl_solver.sources.base import SourceError
+from fpl_solver.sources.base import SourceError, check_unmatched, fetch_text
 
 _EXPORT_URL = "https://www.fplform.com/export-fpl-form-data.php"
 
 _WITH_PROB_RE = re.compile(r"^(\d+)_with_prob$")
-
-_UNMATCHED_THRESHOLD = 0.05
 
 
 def parse_fpl_form_csv(text: str, valid_ids: set[int]) -> tuple[list[Prediction], int, int]:
@@ -79,16 +77,18 @@ def parse_fpl_form_csv(text: str, valid_ids: set[int]) -> tuple[list[Prediction]
     unmatched rows is too many. A blank `{gw}_with_prob`/`{gw}_prob` cell
     (a gameweek outside that player's window, e.g. a blank/double
     gameweek) just means that (player, gameweek) point is skipped, not
-    malformed data. A genuinely malformed row (missing field, or a
-    non-blank value that isn't numeric) raises `KeyError`/`ValueError`,
-    left to the caller to turn into a `SourceError`.
+    malformed data. A genuinely malformed row (missing field - including a
+    short row, where `DictReader` fills the missing trailing cells with
+    `None` - or a non-blank value that isn't numeric) raises
+    `KeyError`/`ValueError`/`TypeError`/`AttributeError`, left to the
+    caller to turn into a `SourceError`.
 
     shortcut: the real export response leads with a UTF-8 BOM (not present
     in the fixture this was first built against), which would otherwise
     glue itself onto the `ID` header and make every row look malformed;
     stripped here rather than upgrading to `csv.Sniffer` or similar.
     """
-    reader = csv.DictReader(io.StringIO(text.removeprefix("﻿")))
+    reader = csv.DictReader(io.StringIO(text.removeprefix("\ufeff")))
     gw_columns = sorted(
         int(m.group(1)) for name in (reader.fieldnames or []) if (m := _WITH_PROB_RE.match(name))
     )
@@ -138,31 +138,21 @@ class FplForm:
         if not gws:
             return []
 
-        try:
-            response = self._http.post(
-                _EXPORT_URL,
-                data={"firstgw": min(gws), "lastgw": max(gws), "all": 1, "submit": "submit"},
-            )
-        except httpx.RequestError as exc:
-            raise SourceError(f"request failed fetching {_EXPORT_URL}") from exc
-
-        if not (200 <= response.status_code < 300):
-            raise SourceError(f"{response.status_code} fetching {_EXPORT_URL}")
+        text = fetch_text(
+            self._http,
+            _EXPORT_URL,
+            method="POST",
+            data={"firstgw": min(gws), "lastgw": max(gws), "all": 1, "submit": "submit"},
+        )
 
         try:
-            predictions, unmatched, total_rows = parse_fpl_form_csv(
-                response.text, self._valid_ids
-            )
-        except (KeyError, ValueError) as exc:
+            predictions, unmatched, total_rows = parse_fpl_form_csv(text, self._valid_ids)
+        except (KeyError, ValueError, TypeError, AttributeError) as exc:
             raise SourceError(f"malformed row from {_EXPORT_URL}") from exc
 
         if total_rows == 0:
             raise SourceError(f"no records found from {_EXPORT_URL}")
 
-        threshold = max(2, total_rows * _UNMATCHED_THRESHOLD)
-        if unmatched > threshold:
-            raise SourceError(
-                f"too many unmatched ids from {_EXPORT_URL}: {unmatched}/{total_rows}"
-            )
+        check_unmatched(unmatched, total_rows, _EXPORT_URL)
 
         return [p for p in predictions if p.gameweek in gameweeks]

@@ -95,6 +95,22 @@ def test_duplicate_rows_summed():
     assert unmatched == 0
 
 
+def test_exact_duplicate_record_counted_once():
+    """The same record appearing twice (e.g. a repeated flight chunk) must
+    not be double-summed, unlike two genuinely distinct rows for one
+    player/gameweek (a double gameweek), which still get combined."""
+    record = _record(17, 111, points=4.0, start_pct=50.0)
+    code_to_id = {111: 1}
+
+    predictions, unmatched = parse_pundit_records([record, dict(record)], code_to_id)
+
+    assert len(predictions) == 1
+    prediction = predictions[0]
+    assert prediction.xp == pytest.approx(2.0)
+    assert prediction.play_prob == pytest.approx(0.5)
+    assert unmatched == 0
+
+
 def test_fetch_from_flight_html():
     records = _fixture_records()
     code_to_id = _code_to_id(records)

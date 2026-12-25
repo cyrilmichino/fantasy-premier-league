@@ -66,12 +66,10 @@ import json
 import httpx
 
 from fpl_solver.domain import Prediction
-from fpl_solver.sources.base import SourceError, fetch_text
+from fpl_solver.sources.base import SourceError, check_unmatched, fetch_text
 from fpl_solver.sources.nextjs import flight_text, json_container_end
 
 _RECORD_MARKER = '{"gw":'
-
-_UNMATCHED_THRESHOLD = 0.05
 
 
 def _extract_records(html: str) -> list[dict]:
@@ -110,16 +108,28 @@ def parse_pundit_records(
     `xp` is `predicted_points_start` (already weighted by `start_pct`);
     `play_prob` is `start_pct / 100`. A row whose `player_code` isn't in
     `code_to_id` is dropped and counted as unmatched rather than raising -
-    callers decide how many unmatched rows is too many. Two rows for the
-    same (player, gameweek) - a double gameweek - are combined: `xp` summed,
-    `play_prob` the max of the two. A malformed record (missing/wrong-typed
-    field) raises `KeyError`/`TypeError`/`ValueError`, left to the caller to
-    turn into a `SourceError`.
+    callers decide how many unmatched rows is too many. Exact duplicate
+    records (identical content - e.g. the flight payload accidentally
+    repeating a `push` chunk) are collapsed to one before combining, so they
+    don't inflate `xp`; two *distinct* rows for the same (player, gameweek)
+    - a genuine double gameweek - are still combined: `xp` summed, `play_prob`
+    the max of the two. A malformed record (missing/wrong-typed field) raises
+    `KeyError`/`TypeError`/`ValueError`, left to the caller to turn into a
+    `SourceError`.
     """
+    seen: set[str] = set()
+    deduped: list[dict] = []
+    for record in records:
+        fingerprint = json.dumps(record, sort_keys=True)
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        deduped.append(record)
+
     by_key: dict[tuple[int, int], Prediction] = {}
     unmatched = 0
 
-    for record in records:
+    for record in deduped:
         gw = int(record["gw"])
         player_code = int(record["player_code"])
         xp = float(record["predicted_points_start"])
@@ -168,13 +178,6 @@ class Pundit:
             raise SourceError(f"malformed record from {self.url}") from exc
 
         total_rows = len(records)
-        # Mirrors FPL Copilot's floor: a flat 5% cutoff would sink a small
-        # capture over a couple of misses, so the threshold is never less
-        # than 2 regardless of row count.
-        threshold = max(2, total_rows * _UNMATCHED_THRESHOLD)
-        if unmatched > threshold:
-            raise SourceError(
-                f"too many unmatched codes from {self.url}: {unmatched}/{total_rows}"
-            )
+        check_unmatched(unmatched, total_rows, self.url)
 
         return [p for p in predictions if p.gameweek in gameweeks]
