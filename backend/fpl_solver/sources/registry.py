@@ -14,13 +14,14 @@ import httpx
 
 from fpl_solver.domain import Prediction
 from fpl_solver.fpl_api import FplClient, next_gameweek, parse_gameweeks, parse_players
-from fpl_solver.sources.base import SourceError
+from fpl_solver.sources.base import SourceError, coverage
 from fpl_solver.sources.consensus import consensus
 from fpl_solver.sources.fpl_copilot import FplCopilot
 from fpl_solver.sources.fpl_official import FplOfficial
 from fpl_solver.sources.matching import team_aliases
+from fpl_solver.sources.recent_form import RecentForm
 
-SOURCE_IDS = ("consensus", "fpl_official")
+SOURCE_IDS = ("consensus", "recent_form", "fpl_official")
 
 
 def fetch_predictions(
@@ -32,10 +33,14 @@ def fetch_predictions(
     if source_id == "fpl_official":
         return FplOfficial(bootstrap, next_gw).fetch(gameweeks)
 
+    if source_id == "recent_form":
+        return RecentForm(client, parse_players(bootstrap), next_gw).fetch(gameweeks)
+
     if source_id == "consensus":
         players = parse_players(bootstrap)
         sources = (
             FplOfficial(bootstrap, next_gw),
+            RecentForm(client, players, next_gw),
             FplCopilot(http, players, team_aliases(bootstrap)),
         )
         by_source: dict[str, list[Prediction]] = {}
@@ -46,6 +51,16 @@ def fetch_predictions(
                 print(f"warning: {source.name} unavailable: {exc}", file=sys.stderr)
         if not by_source:
             raise SourceError("no prediction sources available")
-        return consensus(by_source)
+
+        full_ids = {source.id for source in sources if source.full}
+        succeeded_full_ids = full_ids & by_source.keys()
+        if not succeeded_full_ids:
+            raise SourceError("no full-coverage prediction source available")
+
+        full_coverage: set[int] = set()
+        for sid in succeeded_full_ids:
+            full_coverage |= coverage(by_source[sid])
+
+        return [p for p in consensus(by_source) if p.gameweek in full_coverage]
 
     raise SourceError(f"unknown source: {source_id}")

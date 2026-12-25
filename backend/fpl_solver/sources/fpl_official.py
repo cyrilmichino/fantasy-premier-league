@@ -13,6 +13,7 @@ class FplOfficial:
     id = "fpl_official"
     name = "FPL official"
     url = "https://fantasy.premierleague.com"
+    full = True
 
     def __init__(self, bootstrap: dict, next_gw: int) -> None:
         self._bootstrap = bootstrap

@@ -301,6 +301,7 @@ class FplCopilot:
     id = "fpl_copilot"
     name = "FPL Copilot"
     url = "https://fplcopilot.com/expected-points"
+    full = False  # anonymous access only exposes ~25 players
 
     def __init__(
         self,
