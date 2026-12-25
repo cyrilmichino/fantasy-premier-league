@@ -18,13 +18,23 @@ def _squad_ids(pool):
     ]
 
 
-def _client(pool, *, team_id: int = 1, bank: int = 13, unknown_team: bool = False) -> FplClient:
+def _client(
+    pool,
+    *,
+    team_id: int = 1,
+    bank: int = 13,
+    unknown_team: bool = False,
+    override: tuple[str, httpx.Response] | None = None,
+) -> FplClient:
+    """`override` is a (path, response) pair answered instead of the normal handler."""
     bootstrap = make_bootstrap(pool, gw_next=10)
     entry_handler = make_entry_responses(
         team_id, picks={9: _squad_ids(pool)}, bank={9: bank}, started_event=1
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if override and request.url.path == override[0]:
+            return override[1]
         if request.url.path == "/api/bootstrap-static/":
             return httpx.Response(200, json=bootstrap)
         if unknown_team:
@@ -104,7 +114,7 @@ def test_cli_infeasible_exit_4(capsys):
     )
 
     assert exit_code == 4
-    assert "covers GW10 only" in capsys.readouterr().err
+    assert "covers GW10 only; try --horizon 1" in capsys.readouterr().err
 
 
 def test_cli_bank_override(capsys):
@@ -134,3 +144,61 @@ def test_cli_free_transfers_required_and_bounded(capsys):
             ["plan", "--team-id", "1", "--free-transfers", "6", "--source", "fpl_official", "--horizon", "1"]
         )
     assert out_of_range.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("path", "response"),
+    [
+        ("/api/bootstrap-static/", httpx.Response(403)),
+        ("/api/entry/1/", httpx.Response(200, text="<html>blocked</html>")),
+    ],
+)
+def test_cli_unexpected_fpl_response_exit_3(capsys, path, response):
+    client = _client(make_pool(), override=(path, response))
+
+    exit_code = main(
+        ["plan", "--team-id", "1", "--free-transfers", "2", "--source", "fpl_official", "--horizon", "1"],
+        client=client,
+        http=_dead_http(),
+    )
+
+    assert exit_code == 3
+    assert "FPL returned an unexpected response" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "bad", [["--horizon", "7"], ["--max-hits", "-1"], ["--decay", "0"], ["--min-gain", "-0.5"]]
+)
+def test_cli_bad_settings_exit_2_before_network(bad):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(404)
+
+    mock = httpx.Client(transport=httpx.MockTransport(handler))
+    client = FplClient(http=mock, base_url=BASE_URL)
+
+    with pytest.raises(SystemExit) as exc:
+        main(
+            ["plan", "--team-id", "1", "--free-transfers", "2", "--source", "fpl_official", *bad],
+            client=client,
+            http=mock,
+        )
+
+    assert exc.value.code == 2
+    assert seen == []
+
+
+def test_cli_free_hit_header_shows_effective_horizon(capsys):
+    exit_code = main(
+        [
+            "plan", "--team-id", "1", "--free-transfers", "2",
+            "--source", "fpl_official", "--horizon", "5", "--chip", "freehit",
+        ],
+        client=_client(make_pool()),
+        http=_dead_http(),
+    )
+
+    assert exit_code == 0
+    assert "· horizon 1 ·" in capsys.readouterr().out

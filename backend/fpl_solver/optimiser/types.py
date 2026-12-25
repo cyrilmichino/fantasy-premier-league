@@ -36,3 +36,7 @@ class Plan:
 
 class InfeasibleError(ValueError):
     """The request can't be solved: bad settings, missing data or no feasible squad."""
+
+
+class SolverTimeout(InfeasibleError):
+    """The solver hit its time limit before proving a plan optimal."""

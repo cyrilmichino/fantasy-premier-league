@@ -7,7 +7,7 @@ import pulp
 
 from fpl_solver import rules
 from fpl_solver.domain import Player, Prediction, SquadState
-from fpl_solver.optimiser.types import InfeasibleError, Plan, Settings
+from fpl_solver.optimiser.types import InfeasibleError, Plan, Settings, SolverTimeout
 
 CHIP_NAMES = {
     "wildcard": "Wildcard",
@@ -26,7 +26,7 @@ def solve(
     exclude: Sequence[frozenset[int]] = (),
     force_roll: bool = False,
 ) -> Plan:
-    validate(squad, settings)
+    validate(squad, players, settings)
     g0 = squad.next_gw
     chip = settings.chip
     unlimited = chip in ("wildcard", "freehit")  # free transfers without limit, no hits
@@ -109,13 +109,11 @@ def solve(
             prob += starters >= rules.XI_MIN[pos]
             prob += starters <= rules.XI_MAX[pos]
 
-    # Exclude cuts: each earlier plan's transfers-in set (squad set under Wildcard and
-    # Free Hit) must differ from this one.
-    cut = x if unlimited else buy
+    # Exclude cuts: the resulting squad must differ from each earlier plan's squad.
     for prior in exclude:
         prob += (
-            pulp.lpSum(1 - cut[p] if p in cut else 1 for p in prior)
-            + pulp.lpSum(cut[p] for p in cut if p not in prior)
+            pulp.lpSum(1 - x[p] if p in x else 1 for p in prior)
+            + pulp.lpSum(x[p] for p in x if p not in prior)
             >= 1
         )
 
@@ -127,7 +125,7 @@ def solve(
         raise InfeasibleError(f"no feasible plan (solver status: {pulp.LpStatus[status]})")
     # A time-limited stop with an incumbent still reports status Optimal; sol_status tells.
     if prob.sol_status != pulp.LpSolutionOptimal:
-        raise InfeasibleError("solver stopped before proving the best plan; try a shorter horizon")
+        raise SolverTimeout("solver stopped before proving the best plan; try a shorter horizon")
 
     def on(var) -> bool:
         return round(var.value()) == 1
@@ -165,11 +163,13 @@ def solve(
     )
 
 
-def validate(squad: SquadState, settings: Settings) -> None:
+def validate(squad: SquadState, players: dict[int, Player], settings: Settings) -> None:
     if not 1 <= settings.horizon <= 6:
         raise InfeasibleError(f"horizon must be 1-6, got {settings.horizon}")
     if not 0 < settings.decay <= 1:
         raise InfeasibleError(f"decay must be in (0, 1], got {settings.decay}")
+    if missing := squad.ids - players.keys():
+        raise InfeasibleError(f"player {min(missing)} in your squad is missing from FPL's player list")
     if settings.chip is not None and settings.chip not in squad.chips_available:
         raise InfeasibleError(f"{CHIP_NAMES[settings.chip]} already used this half-season")
     if stray := settings.locked - squad.ids:
@@ -184,4 +184,6 @@ def _check_coverage(players: dict[int, Player], predictions: list[Prediction], g
     covered = [g for g in gws if 2 * sum(gw == g for _, gw in seen) >= len(players)]
     if len(covered) < len(gws):
         names = ", ".join(f"GW{g}" for g in covered) or "no gameweek in the horizon"
-        raise InfeasibleError(f"source covers {names} only")
+        run = next((i for i, g in enumerate(gws) if g not in covered), len(gws))
+        hint = f"; try --horizon {run}" if run else ""
+        raise InfeasibleError(f"source covers {names} only{hint}")

@@ -3,7 +3,7 @@ import pytest
 
 from fpl_solver import rules
 from fpl_solver.optimiser.model import solve
-from fpl_solver.optimiser.types import InfeasibleError, Settings
+from fpl_solver.optimiser.types import InfeasibleError, Settings, SolverTimeout
 from tests.factories import flat_predictions, make_player, make_pool, make_squad
 
 GWS = range(10, 15)
@@ -134,6 +134,34 @@ def test_partial_gameweek_counts_as_uncovered():
     preds = flat_predictions(pool, [10]) + flat_predictions(list(pool)[:5], [11])
     with pytest.raises(InfeasibleError, match="covers GW10 only"):
         solve(squad, pool, preds, Settings(horizon=2))
+
+
+@pytest.mark.parametrize(
+    ("covered", "hint"),
+    [([10], "; try --horizon 1"), ([10, 11], "; try --horizon 2"), ([10, 12], "; try --horizon 1")],
+)
+def test_coverage_error_suggests_covered_horizon(covered, hint):
+    pool = make_pool()
+    squad = make_squad(pool, _squad_ids(pool))
+    with pytest.raises(InfeasibleError) as err:
+        solve(squad, pool, flat_predictions(pool, covered), Settings(horizon=5))
+    assert str(err.value).endswith(f"only{hint}")
+
+
+def test_no_coverage_hint_when_next_gw_uncovered():
+    pool = make_pool()
+    squad = make_squad(pool, _squad_ids(pool))
+    with pytest.raises(InfeasibleError) as err:
+        solve(squad, pool, flat_predictions(pool, [11]), Settings(horizon=2))
+    assert "try --horizon" not in str(err.value)
+
+
+def test_owned_player_missing_from_pool_raises():
+    squad, pool, preds = _setup()
+    gone = min(squad.ids)
+    del pool[gone]
+    with pytest.raises(InfeasibleError, match=f"player {gone} in your squad is missing"):
+        solve(squad, pool, preds, Settings())
 
 
 def test_no_coverage_at_all_raises():
@@ -271,5 +299,5 @@ def test_time_limited_solve_raises(monkeypatch):
 
     monkeypatch.setattr(pulp.LpProblem, "solve", stopped_on_time)
     squad, pool, preds = _setup()
-    with pytest.raises(InfeasibleError, match="stopped before proving the best plan"):
+    with pytest.raises(SolverTimeout, match="stopped before proving the best plan"):
         solve(squad, pool, preds, Settings())

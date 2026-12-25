@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from fpl_solver.domain import Player, Prediction, SquadState
 from fpl_solver.optimiser.model import solve, validate
-from fpl_solver.optimiser.types import InfeasibleError, Plan, Settings
+from fpl_solver.optimiser.types import InfeasibleError, Plan, Settings, SolverTimeout
 
 
 @dataclass(frozen=True)
@@ -34,22 +34,21 @@ def plan_options(
     # Validate the caller's real settings before the roll: `_roll_settings` swaps the
     # chip to None (and Free Hit's horizon to 1), which would otherwise mask a bad
     # chip/horizon as a merely-exhausted search once the alternatives loop hits it.
-    validate(squad, settings)
+    validate(squad, players, settings)
     roll = solve(squad, players, predictions, _roll_settings(settings), force_roll=True)
 
-    unlimited = settings.chip in ("wildcard", "freehit")
-    exclude = [squad.ids if unlimited else frozenset()]
+    exclude = [squad.ids]
     plans = []
     for _ in range(settings.plans):
         try:
             p = solve(squad, players, predictions, settings, exclude=exclude)
+        except SolverTimeout:
+            if not plans:
+                raise
+            break
         except InfeasibleError:
             break
-        if unlimited:
-            cut = (squad.ids - set(p.transfers_out)) | set(p.transfers_in)
-        else:
-            cut = frozenset(p.transfers_in)
-        exclude.append(cut)
+        exclude.append((squad.ids - set(p.transfers_out)) | set(p.transfers_in))
         plans.append(replace(p, gain=p.net_xp - roll.net_xp))
 
     recommend_roll = not plans or plans[0].gain < settings.min_gain
