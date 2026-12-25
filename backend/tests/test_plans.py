@@ -1,6 +1,9 @@
+import pytest
+
 import fpl_solver.optimiser.plans as plans_module
+from fpl_solver import rules
 from fpl_solver.optimiser.plans import plan_options
-from fpl_solver.optimiser.types import Settings
+from fpl_solver.optimiser.types import InfeasibleError, Settings
 from tests.factories import flat_predictions, make_player, make_pool, make_squad
 
 GWS = range(10, 15)
@@ -95,3 +98,21 @@ def test_wildcard_alternatives_are_distinct_squads():
         for p in result.plans
     ]
     assert len(squads) == len(set(squads))
+
+
+def test_unavailable_wildcard_raises_not_swallowed():
+    squad, pool, preds = _setup(chips=rules.CHIPS - {"wildcard"})
+    with pytest.raises(InfeasibleError, match="Wildcard already used"):
+        plan_options(squad, pool, preds, Settings(chip="wildcard"))
+
+
+def test_unavailable_free_hit_raises_not_swallowed():
+    squad, pool, preds = _setup(chips=rules.CHIPS - {"freehit"})
+    with pytest.raises(InfeasibleError, match="Free Hit already used"):
+        plan_options(squad, pool, preds, Settings(chip="freehit"))
+
+
+def test_bad_horizon_under_free_hit_raises_not_swallowed():
+    squad, pool, preds = _setup()
+    with pytest.raises(InfeasibleError, match="horizon"):
+        plan_options(squad, pool, preds, Settings(chip="freehit", horizon=0))

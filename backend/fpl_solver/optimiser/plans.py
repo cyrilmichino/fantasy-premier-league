@@ -4,7 +4,7 @@ and whether rolling is recommended over the best alternative."""
 from dataclasses import dataclass, replace
 
 from fpl_solver.domain import Player, Prediction, SquadState
-from fpl_solver.optimiser.model import solve
+from fpl_solver.optimiser.model import solve, validate
 from fpl_solver.optimiser.types import InfeasibleError, Plan, Settings
 
 
@@ -31,6 +31,10 @@ def plan_options(
     predictions: list[Prediction],
     settings: Settings,
 ) -> PlanSet:
+    # Validate the caller's real settings before the roll: `_roll_settings` swaps the
+    # chip to None (and Free Hit's horizon to 1), which would otherwise mask a bad
+    # chip/horizon as a merely-exhausted search once the alternatives loop hits it.
+    validate(squad, settings)
     roll = solve(squad, players, predictions, _roll_settings(settings), force_roll=True)
 
     unlimited = settings.chip in ("wildcard", "freehit")

@@ -26,7 +26,7 @@ def solve(
     exclude: Sequence[frozenset[int]] = (),
     force_roll: bool = False,
 ) -> Plan:
-    _validate(squad, settings)
+    validate(squad, settings)
     g0 = squad.next_gw
     chip = settings.chip
     unlimited = chip in ("wildcard", "freehit")  # free transfers without limit, no hits
@@ -165,7 +165,7 @@ def solve(
     )
 
 
-def _validate(squad: SquadState, settings: Settings) -> None:
+def validate(squad: SquadState, settings: Settings) -> None:
     if not 1 <= settings.horizon <= 6:
         raise InfeasibleError(f"horizon must be 1-6, got {settings.horizon}")
     if not 0 < settings.decay <= 1:
