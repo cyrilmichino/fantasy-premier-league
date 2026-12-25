@@ -10,6 +10,17 @@ python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 ```
 
+## Find your team ID
+
+Your team ID is the number FPL uses for your team in web addresses.
+
+1. Go to [fantasy.premierleague.com](https://fantasy.premierleague.com) and sign in. A phone browser works too.
+2. Open the **Points** tab.
+3. Read the address bar. It looks like `https://fantasy.premierleague.com/entry/1234567/event/17`.
+4. The number after `/entry/` (here `1234567`) is your team ID. It stays the same for the whole season.
+
+The FPL mobile app doesn't show the address bar. Open the website in your phone's browser and follow the steps above.
+
 ## Weekly use
 
 1. In the FPL app, check how many free transfers you have. It's the one thing the tool can't read for you.
