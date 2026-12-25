@@ -77,6 +77,33 @@ def test_malformed_row_raises_value_error():
         parse_fpl_form_csv(broken, {1})
 
 
+def test_blank_with_prob_cell_skips_only_that_gameweek():
+    text = (
+        "ID,Name,Team,Pos,Price,"
+        "17_pts_no_prob,17_prob,17_with_prob,18_pts_no_prob,18_prob,18_with_prob\n"
+        "1,Raya,ARS,GK,6.2,3.57,0.94,,3.76,0.94,3.54\n"
+    )
+
+    predictions, unmatched, total_rows = parse_fpl_form_csv(text, {1})
+
+    by_gw = {p.gameweek: p for p in predictions}
+    assert 17 not in by_gw
+    assert by_gw[18].xp == 3.54
+    assert by_gw[18].play_prob == 0.94
+    assert unmatched == 0
+    assert total_rows == 1
+
+
+def test_non_numeric_value_raises_value_error():
+    text = (
+        "ID,Name,Team,Pos,Price,17_pts_no_prob,17_prob,17_with_prob\n"
+        "1,Raya,ARS,GK,6.2,3.57,0.94,abc\n"
+    )
+
+    with pytest.raises(ValueError):
+        parse_fpl_form_csv(text, {1})
+
+
 def test_no_gw_columns_raises_value_error():
     no_gw_cols = "ID,Name,Team,Pos,Price\n1,Raya,ARS,GK,6.2\n"
 

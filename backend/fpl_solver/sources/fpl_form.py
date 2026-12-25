@@ -76,9 +76,12 @@ def parse_fpl_form_csv(text: str, valid_ids: set[int]) -> tuple[list[Prediction]
     (built from `bootstrap-static`); a row whose id isn't known is dropped
     and counted as unmatched rather than raising. Returns
     `(predictions, unmatched_rows, total_rows)` - callers decide how many
-    unmatched rows is too many. A malformed row (missing/wrong-typed field)
-    raises `KeyError`/`ValueError`, left to the caller to turn into a
-    `SourceError`.
+    unmatched rows is too many. A blank `{gw}_with_prob`/`{gw}_prob` cell
+    (a gameweek outside that player's window, e.g. a blank/double
+    gameweek) just means that (player, gameweek) point is skipped, not
+    malformed data. A genuinely malformed row (missing field, or a
+    non-blank value that isn't numeric) raises `KeyError`/`ValueError`,
+    left to the caller to turn into a `SourceError`.
     """
     reader = csv.DictReader(io.StringIO(text))
     gw_columns = sorted(
@@ -99,10 +102,17 @@ def parse_fpl_form_csv(text: str, valid_ids: set[int]) -> tuple[list[Prediction]
             continue
 
         for gw in gw_columns:
-            xp = float(row[f"{gw}_with_prob"])
-            play_prob = float(row[f"{gw}_prob"])
+            xp_raw = row[f"{gw}_with_prob"]
+            prob_raw = row[f"{gw}_prob"]
+            if xp_raw.strip() == "" or prob_raw.strip() == "":
+                continue
             predictions.append(
-                Prediction(player_id=player_id, gameweek=gw, xp=xp, play_prob=play_prob)
+                Prediction(
+                    player_id=player_id,
+                    gameweek=gw,
+                    xp=float(xp_raw),
+                    play_prob=float(prob_raw),
+                )
             )
 
     return predictions, unmatched, total_rows
