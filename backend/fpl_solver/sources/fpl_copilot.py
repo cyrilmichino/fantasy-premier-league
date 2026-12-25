@@ -89,6 +89,7 @@ import httpx
 from fpl_solver.domain import Player, Prediction
 from fpl_solver.sources.base import SourceError, fetch_text
 from fpl_solver.sources.matching import ExternalRow, match_players
+from fpl_solver.sources.nextjs import flight_text, json_container_end
 
 _GW_XPTS_RE = re.compile(r"^gw(\d+)_xpts$")
 
@@ -97,7 +98,6 @@ _POSITION_ALIASES = {"GKP": "GK", "FW": "FWD"}
 
 _UNMATCHED_THRESHOLD = 0.05
 
-_FLIGHT_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)', re.DOTALL)
 _PLAYERS_MARKER = '"players":'
 
 
@@ -206,34 +206,6 @@ def parse_copilot_csv(
     return _predictions_from_records(records, players, aliases)
 
 
-def _json_container_end(text: str, start: int) -> int:
-    """Return the index just past the `[`/`{` opened at `start`, respecting
-    quoted strings (so brackets/braces inside string values don't confuse the
-    depth count)."""
-    depth = 0
-    in_string = False
-    escape = False
-    for i in range(start, len(text)):
-        ch = text[i]
-        if in_string:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
-            continue
-        if ch == '"':
-            in_string = True
-        elif ch in "[{":
-            depth += 1
-        elif ch in "]}":
-            depth -= 1
-            if depth == 0:
-                return i + 1
-    raise ValueError("unterminated JSON container in flight payload")
-
-
 def _looks_like_seed_players(candidate: object) -> bool:
     """A real `seed.players` array is non-empty and every element is a dict
     with at least `name`, `team` and a `gameweeks` list — enough to rule out
@@ -263,14 +235,7 @@ def _extract_seed_players(html: str) -> list[dict]:
     substring (e.g. a decoy list for some other widget), so every occurrence
     is checked — not just the first one found — and only a candidate that
     actually looks like player projection data is accepted."""
-    chunks = []
-    for match in _FLIGHT_PUSH_RE.finditer(html):
-        try:
-            chunks.append(json.loads('"' + match.group(1) + '"'))
-        except json.JSONDecodeError:
-            continue
-
-    decoded = "".join(chunks)
+    decoded = flight_text(html)
 
     search_from = 0
     while True:
@@ -286,7 +251,7 @@ def _extract_seed_players(html: str) -> list[dict]:
             continue
 
         try:
-            array_end = _json_container_end(decoded, array_start)
+            array_end = json_container_end(decoded, array_start)
             candidate = json.loads(decoded[array_start:array_end])
         except (ValueError, json.JSONDecodeError):
             continue
