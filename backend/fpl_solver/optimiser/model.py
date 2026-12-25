@@ -9,6 +9,13 @@ from fpl_solver import rules
 from fpl_solver.domain import Player, Prediction, SquadState
 from fpl_solver.optimiser.types import InfeasibleError, Plan, Settings
 
+CHIP_NAMES = {
+    "wildcard": "Wildcard",
+    "freehit": "Free Hit",
+    "bboost": "Bench Boost",
+    "3xc": "Triple Captain",
+}
+
 
 def solve(
     squad: SquadState,
@@ -21,10 +28,21 @@ def solve(
 ) -> Plan:
     _validate(squad, settings)
     g0 = squad.next_gw
-    gws = range(g0, min(g0 + settings.horizon - 1, rules.LAST_GAMEWEEK) + 1)
+    chip = settings.chip
+    unlimited = chip in ("wildcard", "freehit")  # free transfers without limit, no hits
+    horizon = 1 if chip == "freehit" else settings.horizon
+    gws = range(g0, min(g0 + horizon - 1, rules.LAST_GAMEWEEK) + 1)
     _check_coverage(players, predictions, gws)
     xp = {(p.player_id, p.gameweek): p.xp for p in predictions if p.gameweek in gws}
     weight = {g: settings.decay ** (g - g0) for g in gws}
+    cap_bonus = {g: rules.CAPTAIN_MULTIPLIER - 1 for g in gws}
+    if chip == "3xc":
+        cap_bonus[g0] = rules.TRIPLE_CAPTAIN_MULTIPLIER - 1
+
+    def points(p, g, in_xi, is_cap, in_squad, eps=0.0):
+        """Points for p at g; Bench Boost scores the whole squad (eps steers the shown XI)."""
+        played = in_squad + eps * in_xi if chip == "bboost" and g == g0 else in_xi
+        return xp.get((p, g), 0.0) * (played + cap_bonus[g] * is_cap)
 
     sell = {o.player_id: o.selling_price for o in squad.players}
     owned = squad.ids
@@ -41,17 +59,19 @@ def solve(
     prob = pulp.LpProblem("fpl", pulp.LpMaximize)
     buy = {p: prob.add_variable(f"in_{p}", cat="Binary") for p in buyable}
     out = {
-        p: prob.add_variable(f"out_{p}", 0, 0 if p in settings.locked else 1, cat="Binary")
+        # Integer, not Binary: PuLP resets a Binary's bounds to 0-1, which would unlock it.
+        p: prob.add_variable(f"out_{p}", 0, 0 if p in settings.locked else 1, cat="Integer")
         for p in owned
     }
     x = {p: 1 - out[p] for p in owned} | {p: buy[p] for p in buyable}
     s = {(p, g): prob.add_variable(f"s_{p}_{g}", cat="Binary") for p in cands for g in gws}
     c = {(p, g): prob.add_variable(f"c_{p}_{g}", cat="Binary") for p in cands for g in gws}
-    h = prob.add_variable("h", 0, settings.max_hits if settings.allow_hits else 0, cat="Integer")
+    max_hits = settings.max_hits if settings.allow_hits and not unlimited else 0
+    h = prob.add_variable("h", 0, max_hits, cat="Integer")
 
     prob += (
         pulp.lpSum(
-            weight[g] * xp.get((p, g), 0.0) * (s[p, g] + (rules.CAPTAIN_MULTIPLIER - 1) * c[p, g])
+            weight[g] * points(p, g, s[p, g], c[p, g], x[p], eps=0.001)
             for p in cands
             for g in gws
         )
@@ -72,7 +92,8 @@ def solve(
     )
     n_in = pulp.lpSum(buy.values())
     prob += n_in == pulp.lpSum(out.values())
-    prob += n_in <= squad.free_transfers + h
+    if not unlimited:
+        prob += n_in <= squad.free_transfers + h
     if force_roll:
         prob += n_in == 0
 
@@ -88,11 +109,13 @@ def solve(
             prob += starters >= rules.XI_MIN[pos]
             prob += starters <= rules.XI_MAX[pos]
 
-    # Exclude cuts: each earlier plan's transfers-in set must differ from this one.
+    # Exclude cuts: each earlier plan's transfers-in set (squad set under Wildcard and
+    # Free Hit) must differ from this one.
+    cut = x if unlimited else buy
     for prior in exclude:
         prob += (
-            pulp.lpSum(1 - buy[p] if p in buy else 1 for p in prior)
-            + pulp.lpSum(buy[p] for p in buyable if p not in prior)
+            pulp.lpSum(1 - cut[p] if p in cut else 1 for p in prior)
+            + pulp.lpSum(cut[p] for p in cut if p not in prior)
             >= 1
         )
 
@@ -112,14 +135,11 @@ def solve(
     transfers_in = tuple(sorted(p for p in buyable if on(buy[p])))
     transfers_out = tuple(sorted(p for p in owned if on(out[p])))
     hits = round(h.value())
+    squad_after = (owned - set(transfers_out)) | set(transfers_in)
     xp_by_gw = {
-        g: sum(
-            xp.get((p, g), 0.0) * (on(s[p, g]) + (rules.CAPTAIN_MULTIPLIER - 1) * on(c[p, g]))
-            for p in cands
-        )
+        g: sum(points(p, g, on(s[p, g]), on(c[p, g]), p in squad_after) for p in cands)
         for g in gws
     }
-    squad_after = (owned - set(transfers_out)) | set(transfers_in)
     xi = {p for p in squad_after if on(s[p, g0])}
     captain = next(p for p in xi if on(c[p, g0]))
 
@@ -150,8 +170,8 @@ def _validate(squad: SquadState, settings: Settings) -> None:
         raise InfeasibleError(f"horizon must be 1-6, got {settings.horizon}")
     if not 0 < settings.decay <= 1:
         raise InfeasibleError(f"decay must be in (0, 1], got {settings.decay}")
-    if settings.chip is not None:
-        raise NotImplementedError("chips are not supported yet")  # Task 11
+    if settings.chip is not None and settings.chip not in squad.chips_available:
+        raise InfeasibleError(f"{CHIP_NAMES[settings.chip]} already used this half-season")
     if stray := settings.locked - squad.ids:
         raise InfeasibleError(f"locked players not in the squad: {sorted(stray)}")
     if both := settings.locked & settings.banned:

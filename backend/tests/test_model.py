@@ -1,6 +1,7 @@
 import pulp
 import pytest
 
+from fpl_solver import rules
 from fpl_solver.optimiser.model import solve
 from fpl_solver.optimiser.types import InfeasibleError, Settings
 from tests.factories import flat_predictions, make_player, make_pool, make_squad
@@ -167,10 +168,86 @@ def test_horizon_out_of_range_raises(kw, match):
         solve(squad, pool, preds, Settings(**kw))
 
 
-def test_chip_not_implemented_yet():
+def _premium(xp=2.1):
+    """Owned players a touch above the flat 2.0 market, so zero-gain swaps never tie the roll."""
+    return {(pid, gw): xp for pid in _squad_ids(make_pool()) for gw in GWS}
+
+
+def test_wildcard_ignores_free_transfers_and_hits():
+    stars = [make_player(995 + i, "MID", team_id=16 + i, price=50) for i in range(5)]
+    boosts = {k: v for star in stars for k, v in _boost(star.id, 5.0).items()}
+    squad, pool, preds = _setup(*stars, overrides=_premium() | boosts, free_transfers=1)
+    assert len(solve(squad, pool, preds, Settings()).transfers_in) == 1
+    plan = solve(squad, pool, preds, Settings(chip="wildcard"))
+    assert plan.transfers_in == (995, 996, 997, 998, 999) and plan.hits == 0
+
+
+def test_wildcard_exclude_cuts_on_squad():
+    squad, pool, preds = _setup(overrides=_premium())
+    assert solve(squad, pool, preds, Settings(chip="wildcard")).transfers_in == ()
+    plan = solve(squad, pool, preds, Settings(chip="wildcard"), exclude=[squad.ids])
+    assert plan.transfers_in != ()
+
+
+def test_free_hit_uses_next_gw_only():
+    late = make_player(999, "MID", team_id=20, price=50)  # 5.0 from GW11, flat 2.0 at GW10
+    squad, pool, preds = _setup(late, overrides=_premium() | _boost(999, 5.0, gws=range(11, 15)))
+    plan = solve(squad, pool, preds, Settings(chip="freehit", horizon=5))
+    assert plan.transfers_in == ()
+    assert list(plan.xp_by_gw) == [10]
+    # Coverage is only checked for the next gameweek too.
+    gw10_only = [p for p in preds if p.gameweek == 10]
+    assert list(solve(squad, pool, gw10_only, Settings(chip="freehit")).xp_by_gw) == [10]
+
+
+def test_bench_boost_counts_all_fifteen():
     squad, pool, preds = _setup()
-    with pytest.raises(NotImplementedError):
-        solve(squad, pool, preds, Settings(chip="bboost"))
+    plan = solve(squad, pool, preds, Settings(chip="bboost"))
+    assert plan.xp_by_gw[10] == pytest.approx(15 * 2.0 + 2.0)
+    assert plan.xp_by_gw[11] == pytest.approx(11 * 2.0 + 2.0)
+    assert len(plan.starting_xi) == 11 and len(plan.bench) == 4
+
+
+def test_triple_captain_multiplier():
+    squad, pool, preds = _setup()
+    plan = solve(squad, pool, preds, Settings(chip="3xc"))
+    assert plan.xp_by_gw[10] == pytest.approx(11 * 2.0 + 2 * 2.0)
+    assert plan.xp_by_gw[11] == pytest.approx(11 * 2.0 + 2.0)
+
+
+@pytest.mark.parametrize(
+    ("chip", "name"),
+    [("wildcard", "Wildcard"), ("freehit", "Free Hit"), ("bboost", "Bench Boost"),
+     ("3xc", "Triple Captain")],
+)
+def test_used_chip_raises(chip, name):
+    squad, pool, preds = _setup(chips=rules.CHIPS - {chip})
+    with pytest.raises(InfeasibleError, match=f"{name} already used this half-season"):
+        solve(squad, pool, preds, Settings(chip=chip))
+
+
+def test_locked_player_never_sold():
+    # Club 3 is full (DEF, MID, FWD owned), so a club-3 FWD can only replace the club-3 FWD.
+    star = make_player(999, "FWD", team_id=3, price=50)
+    squad, pool, preds = _setup(star, overrides=_premium() | _boost(999, 5.0))
+    slot = next(p for p in squad.ids if pool[p].position == "FWD" and pool[p].team_id == 3)
+    assert solve(squad, pool, preds, Settings()).transfers_out == (slot,)
+    plan = solve(squad, pool, preds, Settings(locked=frozenset({slot})))
+    assert plan.transfers_in == () and plan.transfers_out == ()
+
+
+def test_banned_player_never_bought():
+    star = make_player(999, "MID", team_id=20, price=50)
+    squad, pool, preds = _setup(star, overrides=_premium() | _boost(999, 5.0))
+    plan = solve(squad, pool, preds, Settings(banned=frozenset({999})))
+    assert plan.transfers_in == ()
+
+
+def test_low_chance_player_never_bought():
+    star = make_player(999, "MID", team_id=20, price=50, chance_next=0.5)
+    squad, pool, preds = _setup(star, overrides=_premium() | _boost(999, 5.0))
+    plan = solve(squad, pool, preds, Settings(min_play_prob=0.75))
+    assert plan.transfers_in == ()
 
 
 def test_solve_on_600_player_pool():
