@@ -1,4 +1,4 @@
-"""`python -m fpl_solver plan --team-id N --free-transfers N`: imports a
+"""`python -m fpl_solver plan [--team-id N] --free-transfers N`: imports a
 manager's squad, fetches predictions and prints the roll baseline, up to
 `settings.plans` alternatives, and a recommendation."""
 
@@ -44,29 +44,36 @@ def _checked(cast, ok, what: str):
     return parse
 
 
-def _load_dotenv(path: Path = Path(".env")) -> None:
-    """Read KEY=VALUE lines from `.env` in the working directory; the real environment wins."""
+DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env"  # backend/.env, wherever the CLI runs from
+
+
+def _read_dotenv(path: Path) -> dict[str, str]:
+    """KEY=VALUE lines (optional `export`, quotes and trailing `# comment`); never touches os.environ."""
     if not path.is_file():
-        return
-    for line in path.read_text().splitlines():
-        key, sep, value = line.partition("=")
+        return {}
+    values = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        key, sep, value = line.strip().removeprefix("export ").partition("=")
         key = key.strip()
         if sep and key and not key.startswith("#"):
-            os.environ.setdefault(key, value.strip().strip("\"'"))
+            values[key] = value.split(" #")[0].strip().strip("\"'")
+    return values
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(dotenv: dict[str, str]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="fpl_solver")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     plan = subparsers.add_parser("plan")
-    default_team = os.environ.get("FPL_TEAM_ID")
+    saved = os.environ.get("FPL_TEAM_ID") or dotenv.get("FPL_TEAM_ID") or None
+    if saved is not None and not saved.isdigit():
+        parser.error(f"FPL_TEAM_ID must be a number, got {saved!r} (from the environment or {DOTENV_PATH})")
     plan.add_argument(
         "--team-id",
         type=int,
-        default=default_team,
-        required=default_team is None,
-        help="defaults to FPL_TEAM_ID from the environment or .env",
+        default=int(saved) if saved else None,
+        required=saved is None,
+        help="defaults to FPL_TEAM_ID from the environment or backend/.env",
     )
     plan.add_argument("--free-transfers", type=int, required=True, choices=range(6))
     plan.add_argument("--source", choices=SOURCE_IDS, default="consensus")
@@ -115,8 +122,7 @@ def main(
     client: FplClient | None = None,
     http: httpx.Client | None = None,
 ) -> int:
-    _load_dotenv()
-    args = _build_parser().parse_args(argv)
+    args = _build_parser(_read_dotenv(DOTENV_PATH)).parse_args(argv)
 
     owns_client = client is None
     owns_http = http is None
