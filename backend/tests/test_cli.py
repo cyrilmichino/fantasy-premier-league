@@ -1,6 +1,9 @@
+import os
+
 import httpx
 import pytest
 
+from fpl_solver import cli
 from fpl_solver.cli import main
 from fpl_solver.fpl_api import FplClient
 from tests.factories import make_bootstrap, make_entry_responses, make_pool
@@ -202,3 +205,63 @@ def test_cli_free_hit_header_shows_effective_horizon(capsys):
 
     assert exit_code == 0
     assert "· horizon 1 ·" in capsys.readouterr().out
+
+
+
+@pytest.fixture(autouse=True)
+def _no_real_dotenv(monkeypatch, tmp_path):
+    """Keep every CLI test away from the developer's real backend/.env and FPL_TEAM_ID."""
+    monkeypatch.setattr(cli, "DOTENV_PATH", tmp_path / "absent.env")
+    monkeypatch.delenv("FPL_TEAM_ID", raising=False)
+
+
+def _plan_without_team_id(client):
+    return main(
+        ["plan", "--free-transfers", "2", "--source", "fpl_official", "--horizon", "1"],
+        client=client,
+        http=_dead_http(),
+    )
+
+
+def test_team_id_defaults_to_env(monkeypatch, capsys):
+    monkeypatch.setenv("FPL_TEAM_ID", "1")
+    assert _plan_without_team_id(_client(make_pool())) == 0
+    assert "Recommendation:" in capsys.readouterr().out
+
+
+def test_team_id_read_from_dotenv_file(monkeypatch, tmp_path, capsys):
+    env = tmp_path / ".env"
+    env.write_text("\ufeff# my team\nexport FPL_TEAM_ID='1'  # mine\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "DOTENV_PATH", env)
+    assert _plan_without_team_id(_client(make_pool())) == 0
+    assert "Recommendation:" in capsys.readouterr().out
+    assert "FPL_TEAM_ID" not in os.environ  # .env never leaks into the process environment
+
+
+def test_team_id_flag_overrides_env(monkeypatch):
+    monkeypatch.setenv("FPL_TEAM_ID", "999")  # unknown team
+    exit_code = main(
+        ["plan", "--team-id", "1", "--free-transfers", "2", "--source", "fpl_official", "--horizon", "1"],
+        client=_client(make_pool()),
+        http=_dead_http(),
+    )
+    assert exit_code == 0
+
+
+@pytest.mark.parametrize("env_text", ["", "FPL_TEAM_ID=\n"])
+def test_missing_or_empty_team_id_exits_2_as_required(monkeypatch, tmp_path, capsys, env_text):
+    env = tmp_path / ".env"
+    env.write_text(env_text)
+    monkeypatch.setattr(cli, "DOTENV_PATH", env)
+    with pytest.raises(SystemExit) as exc:
+        _plan_without_team_id(_client(make_pool()))
+    assert exc.value.code == 2
+    assert "required: --team-id" in capsys.readouterr().err
+
+
+def test_non_numeric_saved_team_id_names_its_source(monkeypatch, capsys):
+    monkeypatch.setenv("FPL_TEAM_ID", "abc")
+    with pytest.raises(SystemExit) as exc:
+        _plan_without_team_id(_client(make_pool()))
+    assert exc.value.code == 2
+    assert "FPL_TEAM_ID must be a number" in capsys.readouterr().err

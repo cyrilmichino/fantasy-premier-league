@@ -1,4 +1,4 @@
-"""`python -m fpl_solver plan --team-id N --free-transfers N`: imports a
+"""`python -m fpl_solver plan [--team-id N] --free-transfers N`: imports a
 manager's squad, fetches predictions and prints the roll baseline, up to
 `settings.plans` alternatives, and a recommendation."""
 
@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 import httpx
 
@@ -42,12 +44,37 @@ def _checked(cast, ok, what: str):
     return parse
 
 
-def _build_parser() -> argparse.ArgumentParser:
+DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env"  # backend/.env, wherever the CLI runs from
+
+
+def _read_dotenv(path: Path) -> dict[str, str]:
+    """KEY=VALUE lines (optional `export`, quotes and trailing `# comment`); never touches os.environ."""
+    if not path.is_file():
+        return {}
+    values = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        key, sep, value = line.strip().removeprefix("export ").partition("=")
+        key = key.strip()
+        if sep and key and not key.startswith("#"):
+            values[key] = value.split(" #")[0].strip().strip("\"'")
+    return values
+
+
+def _build_parser(dotenv: dict[str, str]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="fpl_solver")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     plan = subparsers.add_parser("plan")
-    plan.add_argument("--team-id", type=int, required=True)
+    saved = os.environ.get("FPL_TEAM_ID") or dotenv.get("FPL_TEAM_ID") or None
+    if saved is not None and not saved.isdigit():
+        parser.error(f"FPL_TEAM_ID must be a number, got {saved!r} (from the environment or {DOTENV_PATH})")
+    plan.add_argument(
+        "--team-id",
+        type=int,
+        default=int(saved) if saved else None,
+        required=saved is None,
+        help="defaults to FPL_TEAM_ID from the environment or backend/.env",
+    )
     plan.add_argument("--free-transfers", type=int, required=True, choices=range(6))
     plan.add_argument("--source", choices=SOURCE_IDS, default="consensus")
     plan.add_argument("--horizon", type=int, choices=range(1, 7), default=5)
@@ -95,7 +122,7 @@ def main(
     client: FplClient | None = None,
     http: httpx.Client | None = None,
 ) -> int:
-    args = _build_parser().parse_args(argv)
+    args = _build_parser(_read_dotenv(DOTENV_PATH)).parse_args(argv)
 
     owns_client = client is None
     owns_http = http is None
