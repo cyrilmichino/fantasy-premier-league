@@ -8,6 +8,7 @@ from fpl_solver.fpl_api import (
     next_gameweek,
     parse_gameweeks,
     parse_players,
+    team_fixture_counts,
 )
 from tests.factories import make_bootstrap, make_pool
 
@@ -174,6 +175,8 @@ def test_client_methods_hit_expected_paths():
         requested_paths.append(request.url.path)
         if request.url.path.endswith("transfers/"):
             return httpx.Response(200, json=[])
+        if request.url.path.endswith("fixtures/"):
+            return httpx.Response(200, json=[])
         return httpx.Response(200, json={})
 
     client = _client(handler)
@@ -182,6 +185,8 @@ def test_client_methods_hit_expected_paths():
     client.entry_transfers(123)
     client.entry_picks(123, 10)
     client.element_summary(456)
+    client.event_live(16)
+    client.fixtures()
 
     assert requested_paths == [
         "/api/entry/123/",
@@ -189,6 +194,8 @@ def test_client_methods_hit_expected_paths():
         "/api/entry/123/transfers/",
         "/api/entry/123/event/10/picks/",
         "/api/element-summary/456/",
+        "/api/event/16/live/",
+        "/api/fixtures/",
     ]
 
 
@@ -213,3 +220,16 @@ def test_context_manager_leaves_injected_client_open():
     with FplClient(http=injected) as client:
         assert client is not None
     assert not injected.is_closed
+
+
+# --- team_fixture_counts -----------------------------------------------
+
+
+def test_team_fixture_counts_double_and_blank():
+    fx = [
+        {"event": 20, "team_h": 1, "team_a": 2},
+        {"event": 20, "team_h": 1, "team_a": 3},
+        {"event": None, "team_h": 4, "team_a": 5},
+    ]
+    counts = team_fixture_counts(fx)
+    assert counts[(1, 20)] == 2 and counts[(2, 20)] == 1 and (4, 20) not in counts

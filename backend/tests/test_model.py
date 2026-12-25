@@ -128,12 +128,22 @@ def test_horizon_beyond_coverage_raises():
         solve(squad, pool, preds, Settings(horizon=5))
 
 
-def test_partial_gameweek_counts_as_uncovered():
+def test_gameweek_with_any_prediction_counts_as_covered():
     pool = make_pool()
     squad = make_squad(pool, _squad_ids(pool))
-    preds = flat_predictions(pool, [10]) + flat_predictions(list(pool)[:5], [11])
-    with pytest.raises(InfeasibleError, match="covers GW10 only"):
-        solve(squad, pool, preds, Settings(horizon=2))
+    # Team 6 has no players in the squad at all (squad only draws from teams 1-5),
+    # so these 3 are "missing players" for GW11 regardless of any transfer the
+    # solver makes with its single free transfer.
+    covered_ids = {pid for pid, p in pool.items() if p.team_id == 6}
+    covered_ids = set(sorted(covered_ids)[:3])
+    preds = flat_predictions(pool, [10]) + flat_predictions(covered_ids, [11])
+
+    plan = solve(squad, pool, preds, Settings(horizon=2))
+
+    # A gameweek with just 3 predictions in the whole pool still counts as
+    # covered; players missing a GW11 prediction simply score 0 that week, so
+    # only a transferred-in, captained covered player scores: 2.0 x 2 (captain).
+    assert plan.xp_by_gw[11] == pytest.approx(4.0)
 
 
 @pytest.mark.parametrize(

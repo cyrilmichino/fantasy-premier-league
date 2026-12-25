@@ -17,6 +17,7 @@ class PredictionSource(Protocol):
     id: str
     name: str
     url: str
+    full: bool  # covers every player, vs. a partial source like FPL Copilot's top-25
 
     def fetch(self, gameweeks: range) -> list[Prediction]: ...
 

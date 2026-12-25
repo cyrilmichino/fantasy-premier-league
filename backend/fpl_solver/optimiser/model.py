@@ -179,9 +179,9 @@ def validate(squad: SquadState, players: dict[int, Player], settings: Settings) 
 
 
 def _check_coverage(players: dict[int, Player], predictions: list[Prediction], gws) -> None:
-    """A gameweek is covered when at least half the player pool has a prediction for it."""
-    seen = {(p.player_id, p.gameweek) for p in predictions if p.player_id in players}
-    covered = [g for g in gws if 2 * sum(gw == g for _, gw in seen) >= len(players)]
+    """A gameweek is covered when it has at least one prediction."""
+    seen_gws = {p.gameweek for p in predictions if p.player_id in players}
+    covered = [g for g in gws if g in seen_gws]
     if len(covered) < len(gws):
         names = ", ".join(f"GW{g}" for g in covered) or "no gameweek in the horizon"
         run = next((i for i, g in enumerate(gws) if g not in covered), len(gws))
